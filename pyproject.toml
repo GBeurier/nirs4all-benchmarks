@@ -61,7 +61,7 @@ project-service = ["nirs4all-benchmarks[service]", "nirs4all-access>=0.1,<0.2"]
 # install them only when ingesting live from the corresponding producer.
 nirs4all = ["nirs4all>=1.6,<1.7"]
 dagml = ["dag-ml>=0.5,<0.6"]
-datasets = ["nirs4all-datasets>=0.3,<0.4", "pyyaml>=6.0"]
+datasets = ["nirs4all-datasets>=0.3,<0.5", "pyyaml>=6.0"]
 repository = ["nirs4all-repository>=0.1,<0.2; python_version >= '3.11'"]
 all = [
     "nirs4all-benchmarks[service,datasets,repository]",
