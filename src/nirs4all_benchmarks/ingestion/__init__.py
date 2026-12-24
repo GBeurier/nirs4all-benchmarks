@@ -16,7 +16,7 @@ from nirs4all_benchmarks.ingestion.ingest import (
     ingest_exports_atomic,
 )
 from nirs4all_benchmarks.ingestion.offline import MetadataValidation, validate_metadata
-from nirs4all_benchmarks.ingestion.repository import list_repository_pipelines, register_repository_pipeline
+from nirs4all_benchmarks.ingestion.recipes import list_recipes, register_recipe
 from nirs4all_benchmarks.ingestion.resolve import ResolvedExport, resolve_identities
 from nirs4all_benchmarks.ingestion.upload import UploadResult, register_pipeline, upload
 from nirs4all_benchmarks.ingestion.validate import ValidationOutcome, validate_export
@@ -31,9 +31,9 @@ __all__ = [
     "ValidationOutcome",
     "ingest_export",
     "ingest_exports_atomic",
-    "list_repository_pipelines",
+    "list_recipes",
     "register_pipeline",
-    "register_repository_pipeline",
+    "register_recipe",
     "resolve_identities",
     "upload",
     "validate_export",

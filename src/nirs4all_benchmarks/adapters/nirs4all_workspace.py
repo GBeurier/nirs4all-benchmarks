@@ -1,7 +1,10 @@
-"""Adapter A — a nirs4all workspace (``store.sqlite`` + ``arrays/*.parquet``) → exports.
+"""Adapter A — a nirs4all workspace → exports.
 
-Reads the *documented* frozen workspace schema (PERSISTENCE_FORMATS.md §2.1): the
-``pipelines`` / ``predictions`` tables and the per-dataset prediction parquet. One
+A workspace of nirs4all 1.11 is a Core project (``catalog.sqlite`` + ``objects/``).
+The SDK reads it, through ``WorkspaceStore``. A workspace of nirs4all up to 1.10
+(``store.sqlite`` + ``arrays/*.parquet``) is read here, in its *documented* frozen
+schema (PERSISTENCE_FORMATS.md §2.1): the ``pipelines`` / ``predictions`` tables and
+the per-dataset prediction parquet. One
 :class:`ArenaRunExport` is produced per pipeline run, aggregating its predictions
 into scores + residuals. **Weights (``artifacts/``) are ignored entirely.**
 
@@ -15,6 +18,8 @@ remain null. These are Arena record identities and metadata, not scientific proo
 from __future__ import annotations
 
 import hashlib
+import importlib
+import math
 import os
 import sqlite3
 from collections.abc import Iterator
@@ -105,8 +110,9 @@ class WorkspaceAdapter:
     def __init__(self, workspace_dir: str | Path) -> None:
         self.root = Path(workspace_dir)
         self.db_path = self.root / "store.sqlite"
-        if not self.db_path.exists():
-            raise FileNotFoundError(f"no store.sqlite under {self.root}")
+        self.is_project = not self.db_path.exists()
+        if self.is_project and not (self.root / "catalog.sqlite").is_file():
+            raise FileNotFoundError(f"no catalog.sqlite or store.sqlite under {self.root}")
         self.arrays_dir = self.root / "arrays"
         self.array_sha256: dict[str, str] = {}
 
@@ -135,8 +141,10 @@ class WorkspaceAdapter:
         return indexed
 
     def iter_exports(self) -> Iterator[ArenaRunExport]:
-        from nirs4all_benchmarks.ingestion.resolve import resolve_identities
-
+        """Yield every export, after the whole workspace was checked."""
+        if self.is_project:
+            yield from self._checked_exports(self._project_pipelines())
+            return
         for path in (self.db_path, self.root, Path(str(self.db_path)+"-wal"), Path(str(self.db_path)+"-shm")):
             if path.is_symlink():
                 raise WorkspaceAdapterError("workspace_store_not_quiescent")
@@ -164,22 +172,7 @@ class WorkspaceAdapter:
                 return
             conn.execute("BEGIN")
             pipelines = conn.execute("SELECT * FROM pipelines").fetchall()
-            exports = []
-            seen: dict[str, tuple[set[str | None], bool]] = {}
-            for pipe in pipelines:
-                row = dict(pipe)
-                unresolved = _unresolved_generator(_parse_pipeline_steps(
-                    row.get("expanded_config") or row.get("original_template")))
-                if unresolved:
-                    raise WorkspaceAdapterError("workspace_unresolved_generator")
-                for export in self._export_for_pipeline(conn, row):
-                    identity = resolve_identities(export).run_condition_hash
-                    prior = seen.get(identity)
-                    names = (prior[0] if prior else set()) | {row.get("name")}
-                    if len(names) > 1:
-                        raise WorkspaceAdapterError("workspace_identity_collision")
-                    seen[identity] = (names, unresolved or bool(prior and prior[1]))
-                    exports.append(export)
+            exports = self._checked_exports(self._store_pipelines(conn, [dict(pipe) for pipe in pipelines]))
             # Preflight the whole workspace before any caller can ingest a prefix.
             if wal.exists() and wal.stat().st_size:
                 raise WorkspaceAdapterError("workspace_store_not_quiescent")
@@ -187,7 +180,58 @@ class WorkspaceAdapter:
         finally:
             conn.close()
 
-    def _export_for_pipeline(self, conn: sqlite3.Connection, pipe: dict[str, Any]) -> Iterator[ArenaRunExport]:
+    def _store_pipelines(
+        self, conn: sqlite3.Connection, pipelines: list[dict[str, Any]]
+    ) -> Iterator[tuple[dict[str, Any], list[dict[str, Any]], dict[str, dict[str, Any]]]]:
+        """Read the prediction rows and arrays of each pipeline of a ``store.sqlite``."""
+        for pipe in pipelines:
+            key = (pipe.get("pipeline_id"),)
+            rows = conn.execute("SELECT * FROM predictions WHERE pipeline_id = ?", key).fetchall()
+            name = pipe.get("dataset_name")
+            yield pipe, [dict(row) for row in rows], self._arrays_for_dataset(name) if isinstance(name, str) else {}
+
+    def _project_pipelines(
+        self,
+    ) -> Iterator[tuple[dict[str, Any], list[dict[str, Any]], dict[str, dict[str, Any]]]]:
+        """Read the pipelines of a Core project with the SDK, at one revision."""
+        try:
+            reader = importlib.import_module("nirs4all.pipeline.storage.workspace_store").WorkspaceStore
+        except ImportError:
+            raise WorkspaceAdapterError("workspace_project_requires_nirs4all") from None
+        with reader.open_readonly(self.root) as store:
+            records: dict[Any, list[dict[str, Any]]] = {}
+            for row in store.iter_prediction_records(load_arrays=True):
+                records.setdefault(row["pipeline_id"], []).append(row)
+            for pipe in store.list_pipelines().to_dicts():
+                rows = records.get(pipe["pipeline_id"], [])
+                if rows:
+                    self.source_sha256 = rows[0]["result_metadata"]["workspace_run"]["sha256"]
+                yield pipe, [_project_scores(row) for row in rows], {
+                    row["prediction_id"]: _project_arrays(row) for row in rows
+                }
+
+    def _checked_exports(
+        self, pipelines: Iterator[tuple[dict[str, Any], list[dict[str, Any]], dict[str, dict[str, Any]]]]
+    ) -> list[ArenaRunExport]:
+        """Convert every pipeline, and refuse two names for one identity."""
+        from nirs4all_benchmarks.ingestion.resolve import resolve_identities
+
+        exports = []
+        seen: dict[str, str | None] = {}
+        for pipe, preds, arrays in pipelines:
+            steps = _parse_pipeline_steps(pipe.get("expanded_config") or pipe.get("original_template"))
+            if _unresolved_generator(steps):
+                raise WorkspaceAdapterError("workspace_unresolved_generator")
+            for export in self._export_for_pipeline(pipe, preds, arrays):
+                identity = resolve_identities(export).run_condition_hash
+                if seen.setdefault(identity, pipe.get("name")) != pipe.get("name"):
+                    raise WorkspaceAdapterError("workspace_identity_collision")
+                exports.append(export)
+        return exports
+
+    def _export_for_pipeline(
+        self, pipe: dict[str, Any], preds: list[dict[str, Any]], arrays: dict[str, dict[str, Any]]
+    ) -> Iterator[ArenaRunExport]:
         pipeline_id = pipe.get("pipeline_id")
         dataset_name = pipe.get("dataset_name")
         if not isinstance(dataset_name, str) or not dataset_name:
@@ -196,11 +240,8 @@ class WorkspaceAdapter:
         steps = _parse_pipeline_steps(pipe.get("expanded_config") or pipe.get("original_template"))
         if not steps:
             raise WorkspaceAdapterError("workspace_pipeline_structure_required")
-        rows = conn.execute("SELECT * FROM predictions WHERE pipeline_id = ?", (pipeline_id,)).fetchall()
-        preds = [dict(p) for p in rows]
         if not preds and not (is_hash(pipe.get("task_hash")) and is_hash(pipe.get("dataset_variant_hash"))):
             raise ValueError("workspace_failed_run_identity_required")
-        arrays = self._arrays_for_dataset(dataset_name)
         if not is_hash(dataset_hash):
             raise ValueError("workspace_dataset_identity_required")
         dataset_fingerprint = dataset_hash
@@ -435,6 +476,32 @@ class WorkspaceAdapter:
                     row["y_proba"] = proba_vectors[j]
                 residual_rows.append(row)
         return residual_rows, observations
+
+
+def _project_scores(row: dict[str, Any]) -> dict[str, Any]:
+    """Keep the metrics of the run. ``rmse:y`` repeats ``rmse`` for the single target ``y``."""
+    scores = {part: {name: value for name, value in (values or {}).items() if ":" not in name}
+              for part, values in row["scores"].items()}
+    return {**row, "scores": scores}
+
+
+def _project_arrays(row: dict[str, Any]) -> dict[str, Any]:
+    """Give the arrays of a Core project in the layout of the prediction parquet."""
+    arrays: dict[str, Any] = {"partition": row["partition"], "fold_id": row["fold_id"]}
+    for name in ("y_true", "y_pred"):
+        values = row.get(name)
+        if values is None:
+            continue
+        if values.ndim == 2 and values.shape[1] == 1:
+            values = values[:, 0]
+        if values.ndim != 1:
+            raise WorkspaceAdapterError("workspace_multiple_targets_unsupported")
+        arrays[name] = [None if isinstance(value, float) and math.isnan(value) else value for value in values.tolist()]
+    if row.get("sample_indices") is not None:
+        arrays["sample_indices"] = [int(index) for index in row["sample_indices"]]
+    if row.get("y_proba") is not None:
+        arrays.update(y_proba=row["y_proba"].ravel().tolist(), y_proba_shape=list(row["y_proba"].shape))
+    return arrays
 
 
 def _reshape_proba(flat: Any, shape: Any, n_rows: int) -> list[list[float]] | None:

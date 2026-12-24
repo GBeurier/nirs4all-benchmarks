@@ -39,8 +39,9 @@ def extract_n4a_recipe(path: str | Path) -> dict[str, Any]:
     with zipfile.ZipFile(p) as zf:
         names = zf.namelist()
         manifest = _read_zip_json(zf, "manifest.json") or {}
-        pipeline = _read_zip_json(zf, "pipeline.json")
-        # Identity must come from pipeline.json, not chain.json (§5.3).
+        # An archive of nirs4all keeps the training recipe apart: its pipeline.json only names the model.
+        pipeline = _read_zip_json(zf, "train_pipeline.json") or _read_zip_json(zf, "pipeline.json")
+        # Identity must come from the recipe, not chain.json (§5.3).
         steps: list[Any] = []
         if isinstance(pipeline, list):
             steps = pipeline

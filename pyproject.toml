@@ -50,7 +50,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-ranking = ["nirs4all-methods>=1.5.0,<1.6"]
+ranking = ["nirs4all-methods>=1.11,<1.12"]
 service = [
     "fastapi>=0.111",
     "uvicorn[standard]>=0.30",
@@ -59,12 +59,12 @@ service = [
 project-service = ["nirs4all-benchmarks[service]", "nirs4all-access>=0.1,<0.2"]
 # Optional producer adapters. The Arena works without these (degraded paths);
 # install them only when ingesting live from the corresponding producer.
-nirs4all = ["nirs4all>=1.6,<1.7"]
-dagml = ["dag-ml>=0.5,<0.6"]
-datasets = ["nirs4all-datasets>=0.3,<0.4", "pyyaml>=6.0"]
-repository = ["nirs4all-repository>=0.1,<0.2; python_version >= '3.11'"]
+nirs4all = ["nirs4all>=1.11,<1.12"]
+dagml = ["dag-ml>=0.13,<0.14"]
+datasets = ["nirs4all-datasets>=0.5,<0.6", "pyyaml>=6.0"]
+recipes = ["nirs4all-recipes>=0.3,<0.4"]
 all = [
-    "nirs4all-benchmarks[service,datasets,repository]",
+    "nirs4all-benchmarks[service,datasets,recipes]",
 ]
 dev = [
     "ruff>=0.5",

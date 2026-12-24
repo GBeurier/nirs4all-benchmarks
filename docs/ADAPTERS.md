@@ -42,7 +42,9 @@ Source: `adapters/nirs4all_workspace.py`. Class `WorkspaceAdapter`, convenience 
 
 ### What it reads
 
-`WorkspaceAdapter(workspace_dir)` requires `workspace_dir/store.sqlite` (raises `FileNotFoundError` otherwise) and reads from the frozen workspace schema (PERSISTENCE_FORMATS.md §2.1):
+A workspace of nirs4all 1.11 is a Core project (`catalog.sqlite` + `objects/`). nirs4all reads it, through `WorkspaceStore`, at one revision: install `nirs4all-benchmarks[nirs4all]`, or the workspace is refused with `workspace_project_requires_nirs4all`. The rows have the fields below. Runs with several targets are refused with `workspace_multiple_targets_unsupported`.
+
+For a workspace of nirs4all up to 1.10, `WorkspaceAdapter(workspace_dir)` reads `workspace_dir/store.sqlite` in the frozen workspace schema (PERSISTENCE_FORMATS.md §2.1):
 
 - The **`pipelines`** table — one `ArenaRunExport` is produced per pipeline row. Fields used: `pipeline_id`, `dataset_name`, `dataset_hash`, `expanded_config` (or `original_template` as fallback) for the step list, `name` (carries the identity hash, used as the human label).
 - The **`predictions`** table — joined on `pipeline_id`. Supplies `task_type`, `n_samples`, `n_features`, `metric`, `fold_id`, `partition`, the score columns (`val_score`, plus a multi-metric `scores` JSON), and `prediction_id`.
@@ -185,7 +187,7 @@ with ArenaStore("./arena-store") as store:
 
 ## `.n4a` recipe extraction
 
-Source: `adapters/n4a_bundle.py`. A `.n4a` is a ZIP (`manifest.json` + `pipeline.json`/`chain.json` + optional `trace.json` + `artifacts/*`, PERSISTENCE_FORMATS.md §2.3). The Arena accepts it as a pipeline *upload* but is weights-free, so it **always strips the weights** (DESIGN.md §2).
+Source: `adapters/n4a_bundle.py`. A `.n4a` is a ZIP (`manifest.json` + `train_pipeline.json`, `pipeline.json` or `chain.json` + optional `trace.json` + `artifacts/*`, PERSISTENCE_FORMATS.md §2.3). The Arena accepts it as a pipeline *upload* but is weights-free, so it **always strips the weights** (DESIGN.md §2).
 
 ### Weights stripped
 
@@ -194,16 +196,16 @@ Source: `adapters/n4a_bundle.py`. A `.n4a` is a ZIP (`manifest.json` + `pipeline
 ```python
 {
   "manifest": {...},          # manifest.json
-  "pipeline": {...} | [...],  # pipeline.json (recipe)
+  "pipeline": {...} | [...],  # the recipe
   "steps": [...],             # the DSL step list
   "nodes": [...],             # _steps_to_nodes(steps)
   "stripped_artifacts": [...] # names of artifacts/* that were ignored
 }
 ```
 
-### Identity from `pipeline.json`, not `chain.json`
+### Identity from the recipe, not `chain.json`
 
-The recipe step list is taken from `pipeline.json` — a DSL step list — **never** `chain.json`, which holds chain step descriptors + artifact refs and is not a DSL (PERSISTENCE_FORMATS.md §5.3). If `pipeline.json` yields no steps, the loader falls back to `manifest.preprocessing_chain`.
+The recipe step list is taken from `train_pipeline.json` when the archive has it, because the `pipeline.json` of such an archive only names the model. Otherwise it is taken from `pipeline.json`. Both hold a DSL step list — **never** `chain.json`, which holds chain step descriptors + artifact refs and is not a DSL (PERSISTENCE_FORMATS.md §5.3). If `pipeline.json` yields no steps, the loader falls back to `manifest.preprocessing_chain`.
 
 `n4a_pipeline_identity(path)` computes the canonical `PipelineDagIdentity` from those steps via `compute_pipeline_dag_hash`, passing the same step list as `steps_for_identity_hash` so the nirs4all `get_hash` is recorded as a secondary id. With no usable steps it falls back to an `unknown` single-node graph.
 
@@ -237,7 +239,7 @@ Distilled from PERSISTENCE_FORMATS.md §5.1.
 | Dimension | Adapter A: nirs4all workspace | Adapter B: dag-ml bundle |
 |---|---|---|
 | Status | Live today | Future engine |
-| On-disk source | `store.sqlite` + `arrays/*.parquet` (+ `artifacts/*.joblib`, ignored) | one JSON `ExecutionBundle` + optional graph / envelope / metric reports / prediction blocks |
+| On-disk source | a Core project (1.11), or `store.sqlite` + `arrays/*.parquet` (+ `artifacts/*.joblib`, ignored) | one JSON `ExecutionBundle` + optional graph / envelope / metric reports / prediction blocks |
 | Entry point | `WorkspaceAdapter.iter_exports()` / `workspace_to_exports()` | `bundle_to_export()` |
 | Exports per source | one `ArenaRunExport` per `pipelines` row | one `ArenaRunExport` per bundle |
 | Producer library imported | none | none |
@@ -309,7 +311,7 @@ Missing genuine source identity may therefore prevent exporting a failed or inco
 
 ## `.n4a` recipe extraction
 
-Source: `adapters/n4a_bundle.py`. A `.n4a` is a ZIP (`manifest.json` + `pipeline.json`/`chain.json` + optional `trace.json` + `artifacts/*`, PERSISTENCE_FORMATS.md §2.3). The Arena accepts it as a pipeline *upload* but is weights-free, so it **always strips the weights** (DESIGN.md §2).
+Source: `adapters/n4a_bundle.py`. A `.n4a` is a ZIP (`manifest.json` + `train_pipeline.json`, `pipeline.json` or `chain.json` + optional `trace.json` + `artifacts/*`, PERSISTENCE_FORMATS.md §2.3). The Arena accepts it as a pipeline *upload* but is weights-free, so it **always strips the weights** (DESIGN.md §2).
 
 ### Weights stripped
 
@@ -318,16 +320,16 @@ Source: `adapters/n4a_bundle.py`. A `.n4a` is a ZIP (`manifest.json` + `pipeline
 ```python
 {
   "manifest": {...},          # manifest.json
-  "pipeline": {...} | [...],  # pipeline.json (recipe)
+  "pipeline": {...} | [...],  # the recipe
   "steps": [...],             # the DSL step list
   "nodes": [...],             # _steps_to_nodes(steps)
   "stripped_artifacts": [...] # names of artifacts/* that were ignored
 }
 ```
 
-### Identity from `pipeline.json`, not `chain.json`
+### Identity from the recipe, not `chain.json`
 
-The recipe step list is taken from `pipeline.json` — a DSL step list — **never** `chain.json`, which holds chain step descriptors + artifact refs and is not a DSL (PERSISTENCE_FORMATS.md §5.3). If `pipeline.json` yields no steps, the loader falls back to `manifest.preprocessing_chain`.
+The recipe step list is taken from `train_pipeline.json` when the archive has it, because the `pipeline.json` of such an archive only names the model. Otherwise it is taken from `pipeline.json`. Both hold a DSL step list — **never** `chain.json`, which holds chain step descriptors + artifact refs and is not a DSL (PERSISTENCE_FORMATS.md §5.3). If `pipeline.json` yields no steps, the loader falls back to `manifest.preprocessing_chain`.
 
 `n4a_pipeline_identity(path)` computes the canonical `PipelineDagIdentity` from those steps via `compute_pipeline_dag_hash`, passing the same step list as `steps_for_identity_hash` so the nirs4all `get_hash` is recorded as a secondary id. With no usable steps it falls back to an `unknown` single-node graph.
 

@@ -30,7 +30,7 @@ independently qualified benchmark.
 The static page is the front door for a **persistent, hosted service** that manages **runs,
 pipelines and meta-analyses** and interacts with the rest of the ecosystem:
 
-- **`nirs4all-repository`** — the public library of pre-configured, tested nirs4all pipelines. The
+- **`nirs4all-recipes`** — the public library of pre-configured, tested nirs4all pipelines. The
   Arena pulls recipes to score, and publishes their benchmarked performance back as a browsable
   resource.
 - **`nirs4all-datasets`** — the curated, DOI-pinned dataset catalog. The Arena resolves

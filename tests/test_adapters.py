@@ -139,3 +139,18 @@ def test_n4a_recipe_strips_weights(tmp_path: Path):
     pid = n4a_pipeline_identity(n4a)
     assert len(pid.pipeline_dag_hash) == 64
     assert pid.nirs4all_identity_hash is not None
+
+
+def test_n4a_identity_uses_the_training_recipe(tmp_path: Path):
+    hashes = set()
+    for n_components in (3, 7):
+        n4a = tmp_path / f"model_{n_components}.n4a"
+        with zipfile.ZipFile(n4a, "w") as zf:
+            zf.writestr("manifest.json", "{}")
+            zf.writestr("pipeline.json", json.dumps({"steps": [{"model": {"class": "PLSRegression"}}]}))
+            zf.writestr("train_pipeline.json", json.dumps({"steps": [
+                "n4m.roles.SNV",
+                {"model": {"class": "n4m.roles.PLSRegression", "params": {"n_components": n_components}}}]}))
+        assert len(extract_n4a_recipe(n4a)["steps"]) == 2
+        hashes.add(n4a_pipeline_identity(n4a).pipeline_dag_hash)
+    assert len(hashes) == 2

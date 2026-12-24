@@ -37,7 +37,7 @@ Part of the [nirs4all ecosystem](https://github.com/GBeurier/nirs4all-ecosystem)
   **zero qualified runs**, no current scientific ranking. Private project stores are never read.
   Qualified result publication remains closed; the data-free status builder remains available.
 - **Next (medium term): a live meta-analysis server** that manages **runs, pipelines and meta-analyses**
-  and interacts with **[`nirs4all-repository`](https://github.com/GBeurier/nirs4all-repository)** (pipeline
+  and interacts with **[`nirs4all-recipes`](https://github.com/GBeurier/nirs4all-recipes)** (pipeline
   recipes to score) and **[`nirs4all-datasets`](https://github.com/GBeurier/nirs4all-datasets)** (the dataset
   catalog) — turning the static research snapshot into a continuously-updated public benchmark.
 
@@ -57,7 +57,7 @@ Full plan: **[docs/ROADMAP.md](docs/ROADMAP.md)**.
 ## What it does
 
 - **Dual producer compatibility.** One ingestion contract, two producers: a live adapter for the
-  **nirs4all workspace** (`store.sqlite` + `arrays/*.parquet`) and an adapter for the **dag-ml
+  **nirs4all workspace** (a project of nirs4all 1.11, or `store.sqlite` + `arrays/*.parquet` up to 1.10) and an adapter for the **dag-ml
   `ExecutionBundle`**. `.n4a` bundles are accepted as pipeline uploads with the weights stripped.
 - **Content-addressed identity.** A topology-aware `pipeline_dag_hash` (a Merkle hash over the
   canonical graph) dedups "same pipeline, different syntax" across producers; the full
@@ -108,20 +108,20 @@ n4a-benchmarks ingest-export run.json --store ./arena-store --release
 Run artifact qualification, native performance comparison, or bounded soak probes with
 explicit campaign manifests. See [CLI.md](docs/CLI.md) for commands and adapter inputs.
 
-Plan repository pipelines locally without executing them:
+Plan the pipelines of nirs4all-recipes locally without executing them:
 
 ```python
-from nirs4all_benchmarks.ingestion import list_repository_pipelines, register_repository_pipeline
+from nirs4all_benchmarks.ingestion import list_recipes, register_recipe
 from nirs4all_benchmarks.store import ArenaStore
 
-rows = list_repository_pipelines(framework="nirs4all")  # optional nirs4all-repository dependency
+rows = list_recipes(framework="nirs4all")  # optional nirs4all-recipes dependency
 with ArenaStore("./arena-store") as store:
-    register_repository_pipeline(store, rows[0]["id"], target_datasets=["corn"])
+    register_recipe(store, rows[0]["id"], target_datasets=["corn"])
 ```
 
-This bridge is consumer-only: it reads a repository recipe, registers its pipeline identity in the
+This bridge is consumer-only: it reads a recipe, registers its pipeline identity in the
 Arena, and writes only local `planned_runs` rows in the Arena store. It does not execute the
-pipeline and it never writes back to `nirs4all-repository`, datasets, or papers.
+pipeline and it never writes back to `nirs4all-recipes`, datasets, or papers.
 
 With Docker:
 

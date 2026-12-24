@@ -40,8 +40,8 @@ def _forbid_repository_imports(monkeypatch: pytest.MonkeyPatch) -> None:
     original_import_module = importlib.import_module
 
     def fail_if_repository(name: str) -> None:
-        if name == "nirs4all_repository" or name.startswith("nirs4all_repository."):
-            raise AssertionError("/api/pipelines must read the local benchmark store, not nirs4all-repository")
+        if name == "nirs4all_recipes" or name.startswith("nirs4all_recipes."):
+            raise AssertionError("/api/pipelines must read the local benchmark store, not nirs4all-recipes")
 
     def guarded_import(name: str, *args: object, **kwargs: object) -> object:
         fail_if_repository(name)

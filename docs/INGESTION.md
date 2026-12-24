@@ -547,7 +547,7 @@ n4a-benchmarks ingest-export ./exports/ --store ./arena-store -c release-2026 --
 
 ### CLI: ingest-workspace
 
-Adapter A — ingest every export the `WorkspaceAdapter` derives from a nirs4all workspace (the workspace's `store.sqlite` + `arrays/`; fitted artifacts are ignored). Always ingested as a `user_run_collection`.
+Adapter A — ingest every export the `WorkspaceAdapter` derives from a nirs4all workspace (a project of nirs4all 1.11, or `store.sqlite` + `arrays/` up to 1.10; fitted artifacts are ignored). Always ingested as a `user_run_collection`.
 
 ```bash
 n4a-benchmarks ingest-workspace /path/to/nirs4all-workspace \

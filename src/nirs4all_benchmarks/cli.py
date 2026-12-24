@@ -115,7 +115,7 @@ def ingest_export_cmd(
 
 @app.command("ingest-workspace")
 def ingest_workspace_cmd(
-    workspace: Path = typer.Argument(..., exists=True, help="nirs4all workspace dir (store.sqlite + arrays/)."),
+    workspace: Path = typer.Argument(..., exists=True, help="nirs4all workspace dir."),
     store: str = StoreOpt,
     collection: str = typer.Option("nirs4all-workspace", "--collection", "-c"),
 ) -> None:

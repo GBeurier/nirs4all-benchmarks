@@ -103,8 +103,10 @@ Ingestion is idempotent: re-ingesting the same export into the same collection y
 ### `ingest-workspace`
 
 Adapter A. Ingest a nirs4all workspace directory, producing one `ArenaRunExport` per pipeline run and
-ingesting each. The workspace must contain a `store.sqlite`; prediction residuals are read from the
-sibling `arrays/<dataset>.parquet` files. Model weights (`artifacts/`) are ignored entirely.
+ingesting each. A workspace of nirs4all 1.11 contains a `catalog.sqlite`, and
+nirs4all reads it: install `nirs4all-benchmarks[nirs4all]`. A workspace of nirs4all up to 1.10 contains a
+`store.sqlite`; its prediction residuals are read from the sibling `arrays/<dataset>.parquet` files. Fitted
+models are ignored entirely.
 
 Because the nirs4all workspace store carries no OOF attestation and only positional sample indices,
 these exports are honest about it: `oof_enforced` is reported as `False`, and residuals use the
@@ -112,7 +114,7 @@ degraded `key="positional"` path (synthetic `pos_<idx>` sample ids).
 
 | Argument / Option | Default | Description |
 |---|---|---|
-| `WORKSPACE` (positional, required) | — | nirs4all workspace dir (`store.sqlite` + `arrays/`). Must exist. |
+| `WORKSPACE` (positional, required) | — | nirs4all workspace dir. Must exist. |
 | `--store`, `-s` | `./arena-store` | Arena store directory. |
 | `--collection`, `-c` | `nirs4all-workspace` | Target collection id. Ingested as a user-run collection. |
 
