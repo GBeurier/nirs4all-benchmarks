@@ -85,8 +85,13 @@ class WorkspaceAdapter:
                 rows: dict[str, list[dict[str, Any]]] = {}
                 for row in workspace.predictions(run_id).to_dicts():
                     for field in ("sample_indices", "y_true", "y_pred", "y_proba"):
-                        if row[field] is not None:
-                            row[field] = row[field].tolist()
+                        if (values := row[field]) is None:
+                            continue
+                        if field in ("y_true", "y_pred") and values.ndim == 2:
+                            if values.shape[1] != 1:
+                                raise WorkspaceAdapterError("workspace_multiple_targets_unsupported")
+                            values = values[:, 0]
+                        row[field] = values.tolist()
                     rows.setdefault(row["variant_id"], []).append(row)
                 if not rows:
                     raise WorkspaceAdapterError("workspace_failed_run_identity_required")

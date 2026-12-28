@@ -6,7 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); thi
 
 ## [Unreleased]
 
-- Read SDK 1.11 workspaces, Core archive graphs and Recipes 0.3 catalogues. Use the current Web/WASM replay names.
+### Changed
+- **Breaking:** the extra `repository` is now `recipes`, for nirs4all-recipes `>=0.3,<0.4`.
+  `register_repository_pipeline` is `register_recipe`, `list_repository_pipelines` is
+  `list_recipes`, and their `repository_root` is `recipes_root`. The default collection
+  is `recipes`. The old names are not kept.
+- The extras ask for Methods 1.11, nirs4all 1.11, DAG-ML 0.13 and Datasets 0.5.
+
+### Added
+- `ingest-workspace` reads the workspaces of nirs4all 1.11. They are Core projects, which
+  nirs4all reads: install the `nirs4all` extra. Runs with several targets are refused.
+  Workspaces with a `store.sqlite` are no longer read.
+- `.n4a` files of nirs4all 1.11 are read through Core. The identity of an upload comes from their recipe.
 
 ## [0.1.13] — 2026-11-19
 

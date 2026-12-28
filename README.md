@@ -108,18 +108,18 @@ n4a-benchmarks ingest-export run.json --store ./arena-store --release
 Run artifact qualification, native performance comparison, or bounded soak probes with
 explicit campaign manifests. See [CLI.md](docs/CLI.md) for commands and adapter inputs.
 
-Plan repository pipelines locally without executing them:
+Plan the pipelines of nirs4all-recipes locally without executing them:
 
 ```python
-from nirs4all_benchmarks.ingestion import list_repository_pipelines, register_repository_pipeline
+from nirs4all_benchmarks.ingestion import list_recipes, register_recipe
 from nirs4all_benchmarks.store import ArenaStore
 
-rows = list_repository_pipelines(framework="nirs4all")  # optional nirs4all-recipes dependency
+rows = list_recipes(framework="nirs4all")  # optional nirs4all-recipes dependency
 with ArenaStore("./arena-store") as store:
-    register_repository_pipeline(store, rows[0]["id"], target_datasets=["corn"])
+    register_recipe(store, rows[0]["id"], target_datasets=["corn"])
 ```
 
-This bridge is consumer-only: it reads a repository recipe, registers its pipeline identity in the
+This bridge is consumer-only: it reads a recipe, registers its pipeline identity in the
 Arena, and writes only local `planned_runs` rows in the Arena store. It does not execute the
 pipeline and it never writes back to `nirs4all-recipes`, datasets, or papers.
 
