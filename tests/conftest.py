@@ -710,3 +710,42 @@ if __name__ != "arena_guard_bootstrap":
     @pytest.fixture
     def queries(seeded_store):
         return Queries(seeded_store)
+
+    @pytest.fixture
+    def workspace_runs(monkeypatch):
+        """Synthetic scored rows for the Arena conversion and ingestion tests."""
+        from nirs4all_benchmarks.adapters import WorkspaceAdapter
+
+        records = {}
+        monkeypatch.setattr(WorkspaceAdapter, "_runs", lambda self: records[self.root])
+        return records
+
+    @pytest.fixture
+    def archive_graph(tmp_path, monkeypatch):
+        """Exercise graph extraction without importing a scientific runtime."""
+        import json
+        import types
+        import zipfile
+        from contextlib import nullcontext
+
+        graph = {
+            "nodes": [{"id": "a", "operator": "SNV"}, {"id": "b", "operator": "PLS"}],
+            "edges": [{"source": {"node_id": "a", "port_name": "out"}, "target": {"node_id": "b", "port_name": "in"}}],
+        }
+        manifest = {"artifacts": [
+            {"id": "recipe", "kind": "recipe", "content_type": {"id": "dagml.graph_spec"},
+             "storage": {"root_member": "dagml/recipe.json"}},
+            {"id": "model", "kind": "model"},
+        ]}
+
+        def member(path):
+            assert path == "dagml/recipe.json"
+            return json.dumps(graph).encode()
+
+        archive = types.SimpleNamespace(manifest_bytes=lambda: json.dumps(manifest).encode(), member=member)
+        core = types.SimpleNamespace(open_n4a_file=lambda path: nullcontext(archive))
+        monkeypatch.setitem(sys.modules, "nirs4all_core", core)
+        path = tmp_path / "model.n4a"
+        with zipfile.ZipFile(path, "w") as stream:
+            stream.writestr("manifest.json", archive.manifest_bytes())
+        return path

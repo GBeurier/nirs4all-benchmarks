@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); thi
 
 ## [Unreleased]
 
+- Read SDK 1.11 workspaces, Core archive graphs and Recipes 0.3 catalogues. Use the current Web/WASM replay names.
+
 ## [0.1.13] — 2026-11-19
 
 ### Changed

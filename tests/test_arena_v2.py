@@ -12,7 +12,6 @@ import sys
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from nirs4all_benchmarks.adapters import WorkspaceAdapterError, workspace_to_exports
@@ -26,7 +25,6 @@ from nirs4all_benchmarks.ingestion import (
     upload,
     validate_metadata,
 )
-from nirs4all_benchmarks.service.app import create_app
 from nirs4all_benchmarks.store import ArenaStore, ArenaStoreRefusal, Queries
 from nirs4all_benchmarks.store.arena_store import ARENA_APPLICATION_ID, SCHEMA_FINGERPRINT, store_header_status
 from test_workspace_partitions import AGGREGATIONS, owner_workspace
@@ -110,6 +108,10 @@ def test_version_is_explicit_before_any_store_mutation(tmp_path, version):
     result = CliRunner().invoke(app, ["ingest-export", str(path), "--store", str(target)])
     assert result.exit_code == 2 and "unsupported_export_version" in result.output
     assert not target.exists()
+    from fastapi.testclient import TestClient
+
+    from nirs4all_benchmarks.service.app import create_app
+
     client = TestClient(create_app(target))
     assert client.post("/api/ingest", json=source).status_code == 400
     assert not target.exists()
@@ -325,6 +327,10 @@ def test_health_and_upload_refuse_v1_before_provisioning(tmp_path):
     connection.execute("PRAGMA user_version=1")
     connection.close()
     before = snapshot(root)
+    from fastapi.testclient import TestClient
+
+    from nirs4all_benchmarks.service.app import create_app
+
     factory = create_app(root)
     client = TestClient(factory)
     response = client.get("/api/healthz")
@@ -342,18 +348,17 @@ def test_health_and_upload_refuse_v1_before_provisioning(tmp_path):
 @pytest.mark.parametrize(
     "keyword", ["_or_", "_range_", "_grid_", "_cartesian_", "_zip_", "_log_range_", "_chain_", "_sample_"]
 )
-def test_every_owner_generation_keyword_refuses_before_export(tmp_path, keyword):
-    root = owner_workspace(tmp_path / "workspace", arrays=False)
-    with sqlite3.connect(root / "store.sqlite") as connection:
-        connection.execute("UPDATE pipelines SET expanded_config=?", (json.dumps([{keyword: [1, 2]}]),))
+def test_every_owner_generation_keyword_refuses_before_export(tmp_path, workspace_runs, keyword):
+    root = owner_workspace(workspace_runs, tmp_path / "workspace", arrays=False)
+    workspace_runs[root][0]["steps"] = [{keyword: [1, 2]}]
     before = snapshot(root)
     with pytest.raises(WorkspaceAdapterError, match="workspace_unresolved_generator"):
         workspace_to_exports(root)
     assert snapshot(root) == before
 
 
-def test_workspace_target_context_and_missing_arrays_are_honest(tmp_path):
-    root = owner_workspace(tmp_path / "workspace")
+def test_workspace_target_context_and_missing_arrays_are_honest(tmp_path, workspace_runs):
+    root = owner_workspace(workspace_runs, tmp_path / "workspace")
     (export,) = workspace_to_exports(root)
     assert export.identity_basis.task_hash.kind == "arena_derived"
     assert export.identity_basis.task_hash.inputs["target_context_sha256"]
@@ -361,8 +366,8 @@ def test_workspace_target_context_and_missing_arrays_are_honest(tmp_path):
     with ArenaStore(tmp_path / "store") as store:
         result = ingest_export(store, export)
         assert result.ok and Queries(store).leaderboard()["rows"] == []
-    arrays = root / "arrays" / "owner-fixture.parquet"
-    arrays.unlink()
+    for row in workspace_runs[root][0]["predictions"]:
+        row.update(arrays_present=False, sample_indices=None, y_true=None, y_pred=None)
     (opaque,) = workspace_to_exports(root)
     assert opaque.task.task_hash != export.task.task_hash
     assert opaque.identity_basis.task_hash.inputs["target_context_sha256"] is None
@@ -390,8 +395,8 @@ def test_fresh_two_process_race_and_crash_wal_reopen(tmp_path):
 
 
 @pytest.mark.parametrize("method,kwargs,values", AGGREGATIONS)
-def test_every_query_keeps_validation_train_refit_and_view_context_separate(tmp_path, method, kwargs, values):
-    (export,) = workspace_to_exports(owner_workspace(tmp_path / "workspace"))
+def test_every_query_keeps_validation_train_refit_and_view_context_separate(tmp_path, workspace_runs, method, kwargs, values):
+    (export,) = workspace_to_exports(owner_workspace(workspace_runs, tmp_path / "workspace"))
     raw = export.to_manifest()
     # Explicit synthetic producer declarations solely to exercise the ranking lens.
     raw["leakage_attestation"] = record()["leakage_attestation"]
@@ -413,19 +418,12 @@ def test_every_query_keeps_validation_train_refit_and_view_context_separate(tmp_
         assert 0.00001 not in values(aggregate(**kwargs))
 
 
-def test_workspace_collisions_preflight_and_cross_ingest_are_atomic(tmp_path):
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
+def test_workspace_collisions_preflight_and_cross_ingest_are_atomic(tmp_path, workspace_runs):
     from test_workspace_evidence_context import duplicate_pipeline
 
-    root = owner_workspace(tmp_path / "workspace")
-    with sqlite3.connect(root / "store.sqlite") as c:
-        config = json.loads(c.execute("SELECT expanded_config FROM pipelines").fetchone()[0])
-        duplicate_pipeline(c, "p", "p2", "other-name", config)
-    path = root / "arrays/owner-fixture.parquet"
-    rows = pq.read_table(path).to_pylist()
-    pq.write_table(pa.Table.from_pylist(rows + [{**r, "prediction_id": "p2" + r["prediction_id"]} for r in rows]), path)
+    root = owner_workspace(workspace_runs, tmp_path / "workspace")
+    runs = workspace_runs[root]
+    duplicate_pipeline(runs, "p2", "other-name", runs[0]["steps"])
     before = snapshot(root)
     with pytest.raises(WorkspaceAdapterError, match="workspace_identity_collision"):
         workspace_to_exports(root)
@@ -433,10 +431,9 @@ def test_workspace_collisions_preflight_and_cross_ingest_are_atomic(tmp_path):
     target = tmp_path / "refused"
     outcome = CliRunner().invoke(app, ["ingest-workspace", str(root), "--store", str(target)])
     assert outcome.exit_code == 2 and not target.exists()
-    (first,) = workspace_to_exports(owner_workspace(tmp_path / "a"))
-    second_root = owner_workspace(tmp_path / "b")
-    with sqlite3.connect(second_root / "store.sqlite") as c:
-        c.execute("UPDATE pipelines SET name='different owner name'")
+    (first,) = workspace_to_exports(owner_workspace(workspace_runs, tmp_path / "a"))
+    second_root = owner_workspace(workspace_runs, tmp_path / "b")
+    workspace_runs[second_root][0]["name"] = "different owner name"
     (second,) = workspace_to_exports(second_root)
     with ArenaStore(tmp_path / "store") as store:
         assert ingest_export(store, first).ok
@@ -449,49 +446,31 @@ def test_workspace_collisions_preflight_and_cross_ingest_are_atomic(tmp_path):
         assert store.count("executions") == store.count("metadata_receipts") == 0
 
 
-def test_different_targets_and_datasets_do_not_merge(tmp_path):
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
-    (first,) = workspace_to_exports(owner_workspace(tmp_path / "first"))
-    root = owner_workspace(tmp_path / "second")
-    path = root / "arrays/owner-fixture.parquet"
-    rows = pq.read_table(path).to_pylist()
-    for row in rows:
+def test_different_targets_and_datasets_do_not_merge(tmp_path, workspace_runs):
+    (first,) = workspace_to_exports(owner_workspace(workspace_runs, tmp_path / "first"))
+    root = owner_workspace(workspace_runs, tmp_path / "second")
+    for row in workspace_runs[root][0]["predictions"]:
         row["y_true"] = [900.0, 901.0]
-    pq.write_table(pa.Table.from_pylist(rows), path)
     (second,) = workspace_to_exports(root)
     assert first.task.task_hash != second.task.task_hash
     assert first.dataset_variant.dataset_variant_hash != second.dataset_variant.dataset_variant_hash
-    with sqlite3.connect(root / "store.sqlite") as c:
-        c.execute("UPDATE pipelines SET dataset_name='different dataset',name='other name',dataset_hash=?", ("d" * 64,))
-        c.execute("UPDATE predictions SET dataset_name='different dataset'")
+    workspace_runs[root][0].update(dataset_name="different dataset", name="other name", dataset_hash="d" * 64)
     (third,) = workspace_to_exports(root)
     with ArenaStore(tmp_path / "store") as store:
         assert all(r.ok for r in ingest_exports_atomic(store, [first, second, third]))
         assert store.count("run_conditions") == store.count("task_specs") == 3
 
 
-def test_workspace_wal_task_aliases_and_invalid_status(tmp_path):
-    root = owner_workspace(tmp_path / "source", arrays=False)
-    with sqlite3.connect(root / "store.sqlite") as c:
-        c.execute("PRAGMA journal_mode=WAL")
-        c.execute("UPDATE pipelines SET name='WAL'")
-        c.commit()
-        before = snapshot(root)
-        with pytest.raises(WorkspaceAdapterError, match="workspace_store_not_quiescent"):
-            workspace_to_exports(root)
-        assert snapshot(root) == before
-    c.close()
+def test_workspace_task_types(tmp_path, workspace_runs):
+    root = owner_workspace(workspace_runs, tmp_path / "source", arrays=False)
+    rows = workspace_runs[root][0]["predictions"]
     for source, target in (("binary_classification", "binary"), ("multiclass_classification", "multiclass")):
-        with sqlite3.connect(root / "store.sqlite") as c:
-            c.execute("UPDATE predictions SET task_type=?", (source,))
-        c.close()
+        for row in rows:
+            row["task_type"] = source
         (export,) = workspace_to_exports(root)
         assert export.task.task_type == target
-    with sqlite3.connect(root / "store.sqlite") as c:
-        c.execute("UPDATE predictions SET task_type='classification'")
-    c.close()
+    for row in rows:
+        row["task_type"] = "classification"
     with pytest.raises(WorkspaceAdapterError, match="workspace_classification_task_unsupported"):
         workspace_to_exports(root)
 
@@ -591,6 +570,10 @@ def test_upload_and_cli_v1_refusal_precedes_fresh_provisioning(tmp_path):
     target = tmp_path / "cli"
     result = CliRunner().invoke(app, ["ingest-pipeline", str(path), "--store", str(target)])
     assert result.exit_code == 2 and "unsupported_export_version" in result.output and not target.exists()
+    from fastapi.testclient import TestClient
+
+    from nirs4all_benchmarks.service.app import create_app
+
     client = TestClient(create_app(tmp_path / "api"))
     for request in (
         {"data": {"text": json.dumps(raw)}},
@@ -632,28 +615,11 @@ def test_legacy_files_and_receipt_nested_extras_cannot_be_served(tmp_path):
 
 
 @pytest.mark.parametrize("folds", [4, 5])
-def test_exact_whitespace_pseudo_folds_cannot_complete_a_cv_series(tmp_path, folds):
-    root = owner_workspace(tmp_path / "source", folds=folds)
-    with sqlite3.connect(root / "store.sqlite") as c:
-        columns = [r[1] for r in c.execute("PRAGMA table_info(predictions)")]
-        row = dict(
-            zip(
-                columns,
-                c.execute("SELECT * FROM predictions WHERE fold_id='0' AND partition='val'").fetchone(),
-                strict=True,
-            )
-        )
-        for fold in (" avg ", " w_avg ", "final_agg", " "):
-            values = {
-                **row,
-                "prediction_id": "pseudo" + fold,
-                "fold_id": fold,
-                "scores": json.dumps({"val": {"rmse": 0.1}}),
-            }
-            c.execute(
-                f"INSERT INTO predictions ({','.join(values)}) VALUES ({','.join('?' for _ in values)})",
-                tuple(values.values()),
-            )
+def test_exact_whitespace_pseudo_folds_cannot_complete_a_cv_series(tmp_path, workspace_runs, folds):
+    root = owner_workspace(workspace_runs, tmp_path / "source", folds=folds)
+    rows = workspace_runs[root][0]["predictions"]
+    for fold in (" avg ", " w_avg ", "final_agg", " "):
+        rows.append({**rows[0], "fold_id": fold, "scores": {"val": {"rmse": 0.1}}})
     (export,) = workspace_to_exports(root)
     assert {o.source_fold_id for o in export.scores.observations if o.scope == "view"} >= {" avg ", " w_avg ", " "}
     assert all(o.fold_id is None for o in export.scores.observations if o.scope in {"view", "refit"})
@@ -853,15 +819,12 @@ def test_residual_refs_and_unknown_direction_never_gain_context_on_replay(tmp_pa
         assert store.count("executions") == 2
 
 
-def test_partial_target_arrays_stay_opaque_and_duplicate_rows_refuse(tmp_path):
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
-    root = owner_workspace(tmp_path / "source")
+def test_partial_target_arrays_stay_opaque_and_duplicate_rows_refuse(tmp_path, workspace_runs):
+    root = owner_workspace(workspace_runs, tmp_path / "source")
     (complete,) = workspace_to_exports(root)
-    path = root / "arrays/owner-fixture.parquet"
-    rows = pq.read_table(path).to_pylist()
-    pq.write_table(pa.Table.from_pylist(rows[1:]), path)
+    rows = workspace_runs[root][0]["predictions"]
+    first = rows[0]
+    rows[0] = {**first, "arrays_present": False, "sample_indices": None, "y_true": None, "y_pred": None}
     (partial,) = workspace_to_exports(root)
     assert partial.identity_basis.task_hash.inputs["target_context_sha256"] is None
     assert partial.task.task_hash != complete.task.task_hash
@@ -870,44 +833,30 @@ def test_partial_target_arrays_stay_opaque_and_duplicate_rows_refuse(tmp_path):
     with ArenaStore(tmp_path / "store") as store:
         assert ingest_export(store, raw).ok
         assert Queries(store).leaderboard()["rows"] == []
-    pq.write_table(pa.Table.from_pylist([*rows, rows[0]]), path)
-    with pytest.raises(WorkspaceAdapterError, match="workspace_array_identity_ambiguous"):
+    rows[0] = first
+    rows.append(first)
+    with pytest.raises(ValueError, match="workspace_residual_key_ambiguous"):
         workspace_to_exports(root)
 
 
-@pytest.mark.parametrize("config", [None, "[]", '[\u007b"model":\u007b"class":"a","class":"b"\u007d\u007d]'])
-def test_missing_or_duplicate_config_refuses_without_inventing_a_model_only_pipeline(tmp_path, config):
-    root = owner_workspace(tmp_path / "source", arrays=False)
-    with sqlite3.connect(root / "store.sqlite") as c:
-        c.execute("UPDATE pipelines SET expanded_config=?", (config,))
-    with pytest.raises(WorkspaceAdapterError, match=r"workspace_pipeline_(structure_required|config_malformed)"):
+@pytest.mark.parametrize("config", [None, [], {}])
+def test_missing_config_refuses_without_inventing_a_model_only_pipeline(tmp_path, workspace_runs, config):
+    root = owner_workspace(workspace_runs, tmp_path / "source", arrays=False)
+    workspace_runs[root][0]["steps"] = config
+    with pytest.raises(WorkspaceAdapterError, match="workspace_pipeline_structure_required"):
         workspace_to_exports(root)
 
 
-def test_resolved_owner_variants_keep_1039_and_2389_separate(tmp_path):
+def test_resolved_owner_variants_keep_1039_and_2389_separate(tmp_path, workspace_runs):
     exports = []
     for index, value in enumerate((1.039, 2.389)):
-        root = owner_workspace(tmp_path / f"variant-{index}")
-        with sqlite3.connect(root / "store.sqlite") as c:
-            c.execute(
-                "UPDATE pipelines SET name=?,expanded_config=?,original_template=?",
-                (
-                    f"Resolved synthetic variant {index}",
-                    json.dumps(
-                        [
-                            {
-                                "model": {"class": "sklearn.cross_decomposition.PLSRegression"},
-                                "params": {"n_components": index + 1},
-                            }
-                        ]
-                    ),
-                    json.dumps([{"_or_": ["a", "b"]}]),
-                ),
-            )
-            c.execute(
-                "UPDATE predictions SET val_score=?,scores=?",
-                (value, json.dumps({"val": {"rmse": value}, "train": {"rmse": 0.1}, "test": {"rmse": 0.5}})),
-            )
+        root = owner_workspace(workspace_runs, tmp_path / f"variant-{index}")
+        run = workspace_runs[root][0]
+        run.update(name=f"Resolved synthetic variant {index}", steps=[
+            {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": index + 1}}}
+        ])
+        for row in run["predictions"]:
+            row.update(val_score=value, scores={"val": {"rmse": value}, "train": {"rmse": 0.1}, "test": {"rmse": 0.5}})
         (export,) = workspace_to_exports(root)
         raw = export.to_manifest()
         # Explicit synthetic declarations test only the lens; the actual adapter
@@ -946,12 +895,12 @@ def test_malformed_dag_reports_and_flags_are_typed_refusals():
             bundle_to_export({"unsafe_flags": flags}, owner_export=record())
 
 
-def test_failed_owner_run_without_scores_ingests_without_automatic_scoring(tmp_path):
+def test_failed_owner_run_without_scores_ingests_without_automatic_scoring(tmp_path, workspace_runs):
     from nirs4all_benchmarks.ingestion import IngestionPolicy
 
-    root = owner_workspace(tmp_path / "source", status="failed")
-    with sqlite3.connect(root / "store.sqlite") as c:
-        c.execute("UPDATE predictions SET scores='{}', val_score=NULL, train_score=NULL, test_score=NULL")
+    root = owner_workspace(workspace_runs, tmp_path / "source", status="failed")
+    for row in workspace_runs[root][0]["predictions"]:
+        row.update(scores={}, val_score=None, train_score=None, test_score=None)
     (export,) = workspace_to_exports(root)
     assert export.scores.observations == [] and export.residuals.inline
     with ArenaStore(tmp_path / "store") as store:

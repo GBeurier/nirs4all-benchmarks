@@ -412,10 +412,10 @@ for await (const chunk of process.stdin) chunks.push(chunk);
 const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
 if (payload.protocol !== 'nirs4all.web-wasm-child.v1') throw new Error('invalid Web/WASM child protocol');
 const aggregate = await import(pathToFileURL(payload.entrypoint).href);
-if (typeof aggregate.replayMethodsArchiveV2 !== 'function') {
+if (typeof aggregate.replay_methods_archive_v2 !== 'function') {
   throw new Error('selected Web aggregate does not expose Archive V2 replay');
 }
-const methods = await aggregate.loadMethodsWasm();
+const methods = await aggregate.load_methods_wasm();
 await methods.loadModule();
 const module = methods.getModule();
 const originalCcall = module.ccall.bind(module);
@@ -430,11 +430,11 @@ try {
   const rows = prediction.x.length;
   const cols = prediction.x[0].length;
   const started = performance.now();
-  const result = await aggregate.replayMethodsArchiveV2(archive, {
+  const result = await aggregate.replay_methods_archive_v2(archive, {
     X: prediction.x,
     rows,
     cols,
-    sampleIds: prediction.sample_ids,
+    sample_ids: prediction.sample_ids,
   });
   const predictionMs = performance.now() - started;
   const required = {
@@ -458,10 +458,10 @@ try {
   if (result.schema !== 'nirs4all.core.archive-v2-replay.v1'
       || result.engine !== 'nirs4all-methods-wasm'
       || result.fallback !== false
-      || result.archiveSha256 !== payload.archiveSha256
-      || JSON.stringify(result.sampleIds) !== JSON.stringify(prediction.sample_ids)
+      || result.archive_sha256 !== payload.archiveSha256
+      || JSON.stringify(result.sample_ids) !== JSON.stringify(prediction.sample_ids)
       || result.rows !== rows
-      || result.cols !== result.targetNames.length
+      || result.cols !== result.target_names.length
       || result.data.length !== result.rows * result.cols
       || result.data.some((value) => !Number.isFinite(value))) {
     throw new Error('selected Web aggregate returned inconsistent replay identity, shape, or fallback metadata');
@@ -469,9 +469,9 @@ try {
   process.stdout.write(JSON.stringify({
     protocol: payload.protocol,
     values: result.data,
-    targetNames: result.targetNames,
-    sampleIds: result.sampleIds,
-    archiveSha256: result.archiveSha256,
+    targetNames: result.target_names,
+    sampleIds: result.sample_ids,
+    archiveSha256: result.archive_sha256,
     engine: result.engine,
     fallback: result.fallback,
     calls: Object.fromEntries(calls),

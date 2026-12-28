@@ -115,7 +115,7 @@ def ingest_export_cmd(
 
 @app.command("ingest-workspace")
 def ingest_workspace_cmd(
-    workspace: Path = typer.Argument(..., exists=True, help="nirs4all workspace dir (store.sqlite + arrays/)."),
+    workspace: Path = typer.Argument(..., exists=True, help="nirs4all workspace directory."),
     store: str = StoreOpt,
     collection: str = typer.Option("nirs4all-workspace", "--collection", "-c"),
 ) -> None:
@@ -233,13 +233,13 @@ def ingest_pipeline_cmd(
 @app.command("inspect-n4a")
 def inspect_n4a_cmd(path: Path = typer.Argument(..., exists=True, help="A .n4a bundle.")) -> None:
     """Extract a ``.n4a`` recipe and show its canonical pipeline identity (weights stripped)."""
-    from nirs4all_benchmarks.adapters import extract_n4a_recipe, n4a_pipeline_identity
+    from nirs4all_benchmarks.adapters import extract_n4a_recipe
+    from nirs4all_benchmarks.identity import compute_pipeline_dag_hash
 
     recipe = extract_n4a_recipe(path)
-    pid = n4a_pipeline_identity(path)
-    console.print(f"steps: [bold]{len(recipe['steps'])}[/]  stripped artifacts: {len(recipe['stripped_artifacts'])}")
+    pid = compute_pipeline_dag_hash(recipe["pipeline"])
+    console.print(f"nodes: [bold]{len(recipe['nodes'])}[/]  stripped artifacts: {len(recipe['stripped_artifacts'])}")
     console.print(f"pipeline_dag_hash: [green]{pid.pipeline_dag_hash}[/]")
-    console.print(f"nirs4all_identity_hash: {pid.nirs4all_identity_hash}")
 
 
 @app.command()

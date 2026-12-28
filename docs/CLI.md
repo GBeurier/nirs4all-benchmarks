@@ -102,17 +102,13 @@ Ingestion is idempotent: re-ingesting the same export into the same collection y
 
 ### `ingest-workspace`
 
-Adapter A. Ingest a nirs4all workspace directory, producing one `ArenaRunExport` per pipeline run and
-ingesting each. The workspace must contain a `store.sqlite`; prediction residuals are read from the
-sibling `arrays/<dataset>.parquet` files. Model weights (`artifacts/`) are ignored entirely.
-
-Because the nirs4all workspace store carries no OOF attestation and only positional sample indices,
-these exports are honest about it: `oof_enforced` is reported as `False`, and residuals use the
-degraded `key="positional"` path (synthetic `pos_<idx>` sample ids).
+Ingest a verified SDK workspace, producing one export per resolved variant, model
+and branch. The adapter leaves OOF safety unreported and uses positional
+sample indices for residuals. Install the `nirs4all` extra for this command.
 
 | Argument / Option | Default | Description |
 |---|---|---|
-| `WORKSPACE` (positional, required) | — | nirs4all workspace dir (`store.sqlite` + `arrays/`). Must exist. |
+| `WORKSPACE` (positional, required) | — | SDK workspace directory. Must exist. |
 | `--store`, `-s` | `./arena-store` | Arena store directory. |
 | `--collection`, `-c` | `nirs4all-workspace` | Target collection id. Ingested as a user-run collection. |
 
@@ -152,9 +148,8 @@ n4a-benchmarks ingest-bundle ./out/bundle.json \
 ### `inspect-n4a`
 
 Extract a `.n4a` bundle's recipe and show its canonical pipeline identity, with all model weights
-stripped. A `.n4a` is a ZIP (`manifest.json` + `pipeline.json`/`chain.json` + `artifacts/*`); only the
-recipe is read, never the artifact bytes — the stripped artifacts are merely counted for the audit
-trail. Identity is taken from `pipeline.json` (a DSL step list), never `chain.json`.
+stripped. Core supplies the embedded DAG recipe, including branch edges and ports.
+The CLI reports the number of nodes and excluded artifacts.
 
 This command does not touch a store and takes no `--store` option.
 

@@ -172,7 +172,7 @@ The Arena itself **never runs compute** (DESIGN.md non-objectives). For results 
 | **dag-ml `ExecutionBundle`** | a `dict` carrying `graph_fingerprint` or `bundle_id` | `bundle_to_export(payload)` then recurse as an export |
 | **pipeline recipe** | any remaining `list`, or `dict` with `pipeline` / `steps` / `nodes` | `register_pipeline` → `kind="pipeline"` |
 
-`.n4a` handling goes through `adapters/n4a_bundle.extract_n4a_recipe`: a `.n4a` is a ZIP of `manifest.json` + `pipeline.json`/`chain.json` + `artifacts/*`. Only the recipe is read — **artifact bytes are never opened**; `artifacts/*` entries are listed by name as `stripped_artifacts` for the audit trail. Identity is taken from `pipeline.json` (a DSL step list), never `chain.json` (§5.3). So a `.n4a` exported *with* fitted weights and one exported *without* register to the same `pipeline_dag_hash`; the only difference is the reported strip count. A bare recipe — a step `list`, or a `{pipeline|steps|nodes}` dict — is normalized by `_recipe_to_pipeline_source` into a `(graph_source, steps, label, n_stripped)` tuple before registration.
+`extract_n4a_recipe` asks Core for the embedded DAG recipe and passes the graph to registration. Fitted operators are excluded.
 
 ### The run / store / display decision
 
@@ -547,7 +547,7 @@ n4a-benchmarks ingest-export ./exports/ --store ./arena-store -c release-2026 --
 
 ### CLI: ingest-workspace
 
-Adapter A — ingest every export the `WorkspaceAdapter` derives from a nirs4all workspace (the workspace's `store.sqlite` + `arrays/`; fitted artifacts are ignored). Always ingested as a `user_run_collection`.
+Adapter A — ingest every export the `WorkspaceAdapter` derives from a nirs4all workspace (through the SDK's verified workspace reader). Always ingested as a `user_run_collection`.
 
 ```bash
 n4a-benchmarks ingest-workspace /path/to/nirs4all-workspace \

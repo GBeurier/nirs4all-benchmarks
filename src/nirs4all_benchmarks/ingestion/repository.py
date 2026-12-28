@@ -1,4 +1,4 @@
-"""Bridge nirs4all-repository pipeline recipes into the Arena planner.
+"""Bridge nirs4all-recipes pipeline recipes into the Arena planner.
 
 This module is intentionally a consumer-only integration: it reads a repository
 pipeline recipe, strips artifacts by requesting recipe-only data, and delegates
@@ -18,48 +18,14 @@ from nirs4all_benchmarks.store import ArenaStore
 
 def _load_repository_module() -> Any:
     try:
-        return importlib.import_module("nirs4all_repository")
+        return importlib.import_module("nirs4all_recipes")
     except ModuleNotFoundError as exc:
-        if exc.name != "nirs4all_repository":
+        if exc.name != "nirs4all_recipes":
             raise
         raise ImportError(
-            "nirs4all-repository support requires the optional 'nirs4all_repository' package. "
+            "nirs4all-recipes support requires the optional 'nirs4all_recipes' package. "
             "Install 'nirs4all-benchmarks[repository]' on Python 3.11+ to register repository pipeline recipes."
         ) from exc
-
-
-def _repository_kwargs(
-    *,
-    repository_root: str | Path | None,
-    cache_dir: str | Path | None,
-    verify: bool,
-) -> dict[str, Any]:
-    kwargs: dict[str, Any] = {"verify": verify}
-    if repository_root is not None:
-        kwargs["root"] = repository_root
-    if cache_dir is not None:
-        kwargs["cache_dir"] = cache_dir
-    return kwargs
-
-
-def _repository_function(repository: Any, *names: str) -> Any:
-    for name in names:
-        fn = getattr(repository, name, None)
-        if callable(fn):
-            return fn
-    expected = " / ".join(names)
-    raise AttributeError(f"nirs4all_repository must expose {expected}")
-
-
-def _pipeline_label(pipeline: Any, fallback: str) -> str:
-    descriptor = getattr(pipeline, "descriptor", None)
-    return (
-        getattr(pipeline, "label", None)
-        or getattr(pipeline, "name", None)
-        or getattr(descriptor, "name", None)
-        or getattr(pipeline, "id", None)
-        or fallback
-    )
 
 
 def register_repository_pipeline(
@@ -72,34 +38,21 @@ def register_repository_pipeline(
     cache_dir: str | Path | None = None,
     verify: bool = True,
 ) -> UploadResult:
-    """Register and plan a pipeline recipe from ``nirs4all-repository``.
+    """Register and plan a pipeline recipe from ``nirs4all-recipes``.
 
     The repository dependency is imported lazily. The fetched pipeline is asked
     for its recipe only (``with_artifacts=False``), then the existing
     ``register_pipeline`` path handles Arena identity rows and planned runs.
-    Provider-style ``get_pipeline(...)`` is preferred when present, with a
-    fallback to the historical ``get(...)`` API.
     """
     repository = _load_repository_module()
-    get_fn = _repository_function(repository, "get_pipeline", "get")
-
-    pipeline = get_fn(
-        name,
-        **_repository_kwargs(repository_root=repository_root, cache_dir=cache_dir, verify=verify),
-        with_artifacts=False,
-    )
-    recipe_fn = getattr(pipeline, "recipe", None)
-    if not callable(recipe_fn):
-        raise TypeError(f"repository pipeline '{name}' does not expose a callable recipe() method")
-    recipe = recipe_fn()
-
+    pipeline = repository.get(name, root=repository_root, cache_dir=cache_dir, verify=verify, with_artifacts=False)
     return register_pipeline(
         store,
-        recipe,
+        pipeline.recipe(),
         collection_id=collection_id,
         target_datasets=target_datasets,
-        source=f"nirs4all-repository:{name}",
-        human_label=_pipeline_label(pipeline, name),
+        source=f"nirs4all-recipes:{name}",
+        human_label=pipeline.descriptor.name,
     )
 
 
@@ -112,11 +65,6 @@ def list_repository_pipelines(
     trust: str | None = None,
     repository_root: str | Path | None = None,
 ) -> Any:
-    """Return ``nirs4all-repository`` pipeline listings through its lazy import.
-
-    Provider-style ``get_pipeline_list(...)`` is preferred when present, then
-    ``list_pipelines(...)``, then the original ``list(...)`` function.
-    """
+    """Return ``nirs4all-recipes`` pipeline listings."""
     repository = _load_repository_module()
-    list_fn = _repository_function(repository, "get_pipeline_list", "list_pipelines", "list")
-    return list_fn(framework=framework, task=task, tag=tag, kind=kind, trust=trust, root=repository_root)
+    return repository.list(framework=framework, task=task, tag=tag, kind=kind, trust=trust, root=repository_root)

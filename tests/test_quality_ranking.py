@@ -7,12 +7,10 @@ import os
 from itertools import pairwise
 
 import pytest
-from fastapi.testclient import TestClient
 
 from nirs4all_benchmarks.identity.pipeline_dag import normalize_graph_spec
 from nirs4all_benchmarks.ingestion.resolve import fold_set_cv_instance_hash
 from nirs4all_benchmarks.ranking import RankingRequest, quality_ranking
-from nirs4all_benchmarks.service import create_app
 from nirs4all_benchmarks.site_build import build_site
 from nirs4all_benchmarks.store import ArenaStore
 
@@ -312,7 +310,10 @@ def test_native_unavailable_rejected_deferred_and_direction(tmp_path, monkeypatc
 
 
 def test_service_static_native_artifact_parity(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
     import nirs4all_benchmarks.ranking.quality as quality
+    from nirs4all_benchmarks.service import create_app
 
     root = tmp_path / "store"
     with ArenaStore(root) as store:

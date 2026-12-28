@@ -6,9 +6,6 @@ mirror the actual Opus runs. Scores are synthetic metadata, not scientific proof
 
 from __future__ import annotations
 
-import json
-import sqlite3
-
 import pytest
 from typer.testing import CliRunner
 
@@ -29,31 +26,25 @@ from test_offline_arena import manifest
 from test_workspace_partitions import AGGREGATIONS, owner_workspace
 
 
-def duplicate_pipeline(c, source, destination, name, config):
-    pipe = dict(zip([r[1] for r in c.execute("PRAGMA table_info(pipelines)")],
-                    c.execute("SELECT * FROM pipelines WHERE pipeline_id=?", (source,)).fetchone(), strict=True))
-    pipe.update(pipeline_id=destination, name=name, expanded_config=json.dumps(config), generator_choices="[]")
-    c.execute(f"INSERT INTO pipelines ({','.join(pipe)}) VALUES ({','.join('?' for _ in pipe)})", tuple(pipe.values()))
-    columns = [r[1] for r in c.execute("PRAGMA table_info(predictions)")]
-    for row in c.execute("SELECT * FROM predictions WHERE pipeline_id=?", (source,)).fetchall():
-        prediction = dict(zip(columns, row, strict=True))
-        prediction.update(pipeline_id=destination, prediction_id=destination + prediction["prediction_id"])
-        c.execute(f"INSERT INTO predictions ({','.join(columns)}) VALUES ({','.join('?' for _ in columns)})",
-                  tuple(prediction.values()))
+def duplicate_pipeline(runs, destination, name, config):
+    from copy import deepcopy
+
+    pipe = deepcopy(runs[0])
+    pipe.update(pipeline_id=destination, name=name, steps=config)
+    runs.append(pipe)
+    return pipe
 
 
 @pytest.mark.parametrize("generator", ["_or_", "_range_"])
-def test_default_engine_collision_refuses_before_first_yield_or_ingest(tmp_path, generator):
-    root = owner_workspace(tmp_path / "workspace", arrays=False)
+def test_default_engine_collision_refuses_before_first_yield_or_ingest(tmp_path, workspace_runs, generator):
+    root = owner_workspace(workspace_runs, tmp_path / "workspace", arrays=False)
     if generator == "_or_":
         template = [{"_or_": [{"class": "synthetic.SNV"}, {"class": "synthetic.MSC"}]}]
     else:
         template = [{"model": {"class": "sklearn.cross_decomposition.PLSRegression"},
                      "params": {"n_components": {"_range_": [1, 3, 1]}}}]
-    with sqlite3.connect(root / "store.sqlite") as c:
-        # An unrelated valid pipeline comes first, to catch partial-iterator ingestion.
-        duplicate_pipeline(c, "p", "gen1", "gen_p0_7f3de883", template)
-        duplicate_pipeline(c, "p", "gen2", "gen_p0_7b855728", template)
+    duplicate_pipeline(workspace_runs[root], "gen1", "gen_p0_7f3de883", template)
+    duplicate_pipeline(workspace_runs[root], "gen2", "gen_p0_7b855728", template)
     with ArenaStore(tmp_path / "destination") as store:
         with pytest.raises(WorkspaceAdapterError) as refusal:
             for export in WorkspaceAdapter(root).iter_exports():
@@ -68,20 +59,14 @@ def test_default_engine_collision_refuses_before_first_yield_or_ingest(tmp_path,
 
 
 @pytest.mark.parametrize("generator", ["_or_", "_range_"])
-def test_legacy_resolved_variant_shapes_keep_distinct_identities(tmp_path, generator):
-    root = owner_workspace(tmp_path / "workspace", arrays=True)
+def test_resolved_variant_shapes_keep_distinct_identities(tmp_path, workspace_runs, generator):
+    root = owner_workspace(workspace_runs, tmp_path / "workspace", arrays=True)
     if generator == "_or_":
         a, b = [{"class": "synthetic.SNV"}], [{"class": "synthetic.MSC"}]
     else:
         a, b = [{"model": "PLS", "params": {"n_components": 1}}], [{"model": "PLS", "params": {"n_components": 3}}]
-    with sqlite3.connect(root / "store.sqlite") as c:
-        c.execute("UPDATE pipelines SET expanded_config=?,name='variant-a',generator_choices='[]'", (json.dumps(a),))
-        duplicate_pipeline(c, "p", "other", "variant-b", b)
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-    path=root/"arrays/owner-fixture.parquet"
-    rows=pq.read_table(path).to_pylist()
-    pq.write_table(pa.Table.from_pylist([*rows,*[{**row,"prediction_id":"other"+row["prediction_id"]} for row in rows]]),path)
+    workspace_runs[root][0].update(steps=a, name="variant-a")
+    duplicate_pipeline(workspace_runs[root], "other", "variant-b", b)
     exports = workspace_to_exports(root)
     assert len(exports) == len({resolve_identities(e).pipeline_dag_hash for e in exports}) == 2
     with ArenaStore(tmp_path / "store") as store:
@@ -89,24 +74,20 @@ def test_legacy_resolved_variant_shapes_keep_distinct_identities(tmp_path, gener
         assert len(Queries(store).leaderboard()["rows"]) == 2
 
 
-def aggregate_workspace(root):
-    root = owner_workspace(root)
-    with sqlite3.connect(root / "store.sqlite") as c:
-        columns = [r[1] for r in c.execute("PRAGMA table_info(predictions)")]
-        base = dict(zip(columns, c.execute("SELECT * FROM predictions WHERE prediction_id='final-test'").fetchone(), strict=True))
-        cases = [("final_agg", "train", 0.2), ("final_agg", "test", 0.8),
-                 ("avg", "val", 0.3), ("w_avg", "val", 0.7), ("all", "val", 0.9), ("avg_agg", "val", 0.4)]
-        for label, partition, value in cases:
-            row = {**base, "prediction_id": label + partition, "fold_id": label, "partition": partition,
-                   "scores": json.dumps({partition: {"rmse": value}})}
-            c.execute(f"INSERT INTO predictions ({','.join(columns)}) VALUES ({','.join('?' for _ in columns)})",
-                      tuple(row.values()))
+def aggregate_workspace(workspace_runs, root):
+    root = owner_workspace(workspace_runs, root)
+    rows = workspace_runs[root][0]["predictions"]
+    base = rows[-1]
+    cases = [("final_agg", "train", 0.2), ("final_agg", "test", 0.8),
+             ("avg", "val", 0.3), ("w_avg", "val", 0.7), ("all", "val", 0.9), ("avg_agg", "val", 0.4)]
+    for label, partition, value in cases:
+        rows.append({**base, "fold_id": label, "partition": partition, "scores": {partition: {"rmse": value}}})
     return root
 
 
 @pytest.mark.parametrize("method,kwargs,values", AGGREGATIONS)
-def test_all_query_paths_keep_source_aggregates_separate(tmp_path, method, kwargs, values):
-    export, = workspace_to_exports(aggregate_workspace(tmp_path / "workspace"))
+def test_all_query_paths_keep_source_aggregates_separate(tmp_path, workspace_runs, method, kwargs, values):
+    export, = workspace_to_exports(aggregate_workspace(workspace_runs, tmp_path / "workspace"))
     assert {(o.source_fold_id, o.aggregation_level) for o in export.scores.observations if o.source_fold_id} == {
         ("final", "sample"), ("final_agg", "group"), ("avg", "sample"), ("w_avg", "sample"),
         ("all", "sample"), ("avg_agg", "group")}
@@ -131,8 +112,8 @@ def test_all_query_paths_keep_source_aggregates_separate(tmp_path, method, kwarg
         assert ingest_export(store, declare_synthetic_safety(export)).status == "already_ingested"
 
 
-def test_aggregate_cli_and_quote_safe_selection(tmp_path):
-    export, = workspace_to_exports(aggregate_workspace(tmp_path / "workspace"))
+def test_aggregate_cli_and_quote_safe_selection(tmp_path, workspace_runs):
+    export, = workspace_to_exports(aggregate_workspace(workspace_runs, tmp_path / "workspace"))
     root = tmp_path / "store"
     with ArenaStore(root) as store:
         assert ingest_export(store, declare_synthetic_safety(export)).status == "committed"
@@ -145,20 +126,20 @@ def test_aggregate_cli_and_quote_safe_selection(tmp_path):
     assert selected.exit_code == 0 and "0.8000" in selected.output
 
 
-def test_owner_classification_is_typed_and_never_yields_a_prefix(tmp_path):
-    root = owner_workspace(tmp_path / "workspace", arrays=False)
-    with sqlite3.connect(root / "store.sqlite") as c:
-        duplicate_pipeline(c, "p", "classification", "classification", [{"model": "Classifier"}])
-        c.execute("UPDATE predictions SET task_type='classification' WHERE pipeline_id='classification'")
+def test_owner_classification_is_typed_and_never_yields_a_prefix(tmp_path, workspace_runs):
+    root = owner_workspace(workspace_runs, tmp_path / "workspace", arrays=False)
+    run = duplicate_pipeline(workspace_runs[root], "classification", "classification", [{"model": "Classifier"}])
+    for row in run["predictions"]:
+        row["task_type"] = "classification"
     with pytest.raises(WorkspaceAdapterError) as refusal:
         next(WorkspaceAdapter(root).iter_exports())
     assert refusal.value.code == "workspace_classification_task_unsupported"
 
 
-def test_unknown_qualified_direction_stays_null_through_export_and_reads(tmp_path):
-    root = owner_workspace(tmp_path / "workspace", arrays=False)
-    with sqlite3.connect(root / "store.sqlite") as c:
-        c.execute("UPDATE predictions SET scores=?", (json.dumps({"r2:y": 0.9}),))
+def test_unknown_qualified_direction_stays_null_through_export_and_reads(tmp_path, workspace_runs):
+    root = owner_workspace(workspace_runs, tmp_path / "workspace", arrays=False)
+    for row in workspace_runs[root][0]["predictions"]:
+        row["scores"] = {row["partition"]: {"r2:y": 0.9}}
     export, = workspace_to_exports(root)
     assert all(o.direction is None and o.direction_source == "unreported" for o in export.scores.observations)
     raw = export.to_manifest()

@@ -2,13 +2,7 @@
 
 from __future__ import annotations
 
-import json
-import sqlite3
-import zipfile
 from pathlib import Path
-
-import pyarrow as pa
-import pyarrow.parquet as pq
 
 from nirs4all_benchmarks.adapters import (
     bundle_to_export,
@@ -20,40 +14,28 @@ from nirs4all_benchmarks.ingestion import IngestionPolicy, ingest_export
 from nirs4all_benchmarks.store import ArenaStore
 
 
-def _make_workspace(root: Path) -> Path:
+def _make_workspace(workspace_runs, root: Path) -> Path:
     ws = root / "workspace"
-    (ws / "arrays").mkdir(parents=True)
-    conn = sqlite3.connect(str(ws / "store.sqlite"))
-    conn.executescript(
-        """
-        CREATE TABLE pipelines(pipeline_id TEXT, name TEXT, expanded_config TEXT, dataset_name TEXT,
-                               dataset_hash TEXT, metric TEXT);
-        CREATE TABLE predictions(prediction_id TEXT, pipeline_id TEXT, dataset_name TEXT, model_name TEXT,
-                                 fold_id TEXT, partition TEXT, val_score REAL, metric TEXT, task_type TEXT,
-                                 n_samples INT, n_features INT, scores TEXT);
-        """
-    )
-    steps = json.dumps([{"class": "sklearn.preprocessing.StandardScaler"},
-                        {"model": {"class": "sklearn.cross_decomposition.PLSRegression"}, "params": {"n_components": 10}}])
-    conn.execute("INSERT INTO pipelines VALUES (?,?,?,?,?,?)", ("p1", "PLS", steps, "corn", "a" * 64, "rmse"))
-    rows = []
-    for f in range(3):
-        pid = f"pred_{f}"
-        conn.execute("INSERT INTO predictions VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                     (pid, "p1", "corn", "PLS", f"fold{f}", "validation", 0.7, "rmse", "regression", 30, 700,
-                      json.dumps({"rmse": 0.7, "r2": 0.8})))
-        rows.append({"prediction_id": pid, "y_true": [10.0, 11.0, 12.0], "y_pred": [10.1, 10.8, 12.3],
-                     "sample_indices": [f * 3, f * 3 + 1, f * 3 + 2]})
-    conn.commit()
-    conn.close()
-    schema = pa.schema([("prediction_id", pa.utf8()), ("y_true", pa.list_(pa.float64())),
-                        ("y_pred", pa.list_(pa.float64())), ("sample_indices", pa.list_(pa.int32()))])
-    pq.write_table(pa.Table.from_pylist(rows, schema=schema), ws / "arrays" / "corn.parquet")
+    ws.mkdir()
+    steps = [{"class": "sklearn.preprocessing.StandardScaler"},
+             {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 10}}}]
+    workspace_runs[ws] = [{
+        "pipeline_id": "p1", "name": "PLS", "steps": steps, "dataset_name": "corn",
+        "dataset_hash": "a" * 64, "source_sha256": "b" * 64,
+        "predictions": [
+            {"model_id": "pls", "model_name": "PLS", "fold_id": f"fold{f}", "partition": "val",
+             "metric": "rmse", "task_type": "regression", "n_samples": 3, "n_features": 700,
+             "scores": {"val": {"rmse": 0.7, "r2": 0.8}}, "arrays_present": True,
+             "y_true": [10.0, 11.0, 12.0], "y_pred": [10.1, 10.8, 12.3],
+             "sample_indices": [f * 3, f * 3 + 1, f * 3 + 2]}
+            for f in range(3)
+        ],
+    }]
     return ws
 
 
-def test_adapter_a_workspace(tmp_path: Path):
-    ws = _make_workspace(tmp_path)
+def test_adapter_a_workspace(tmp_path, workspace_runs):
+    ws = _make_workspace(workspace_runs, tmp_path)
     exps = workspace_to_exports(ws)
     assert len(exps) == 1
     exp = exps[0]
@@ -73,24 +55,19 @@ def test_adapter_a_workspace(tmp_path: Path):
             Queries(store).residual_compare(res.execution_hash, res.execution_hash)
 
 
-def test_workspace_missing_identity_and_failed_run_refusal(tmp_path: Path):
+def test_workspace_missing_identity_and_failed_run_refusal(tmp_path, workspace_runs):
     import pytest
 
-    workspace = _make_workspace(tmp_path)
-    with sqlite3.connect(workspace / "store.sqlite") as conn:
-        conn.execute("UPDATE pipelines SET dataset_hash = NULL")
+    workspace = _make_workspace(workspace_runs, tmp_path)
+    run, = workspace_runs[workspace]
+    run["dataset_hash"] = None
     with pytest.raises(ValueError, match="dataset_identity_required"):
         workspace_to_exports(workspace)
-    with sqlite3.connect(workspace / "store.sqlite") as conn:
-        conn.execute("UPDATE pipelines SET dataset_hash = ?", ("a" * 64,))
-        conn.execute("DELETE FROM predictions")
+    run.update(dataset_hash="a" * 64, predictions=[])
     with pytest.raises(ValueError, match="failed_run_identity_required"):
         workspace_to_exports(workspace)
-    with sqlite3.connect(workspace / "store.sqlite") as conn:
-        for column in ("task_hash", "dataset_variant_hash", "status", "terminal_status", "task_type"):
-            conn.execute(f"ALTER TABLE pipelines ADD COLUMN {column} TEXT")
-        conn.execute("UPDATE pipelines SET task_hash = ?, dataset_variant_hash = ?, status = 'failed', terminal_status = 'incomplete', task_type = 'regression'",
-                     ("b" * 64, "c" * 64))
+    run.update(task_hash="b" * 64, dataset_variant_hash="c" * 64, status="failed",
+               terminal_status="incomplete", task_type="regression")
     export = workspace_to_exports(workspace)[0]
     with ArenaStore(tmp_path / "arena") as store:
         result = ingest_export(store, export)
@@ -126,16 +103,20 @@ def test_adapter_b_bundle(tmp_path: Path):
         assert res.status == "quarantined"
 
 
-def test_n4a_recipe_strips_weights(tmp_path: Path):
-    n4a = tmp_path / "model.n4a"
-    with zipfile.ZipFile(n4a, "w") as zf:
-        zf.writestr("manifest.json", json.dumps({"bundle_format_version": "1.0"}))
-        zf.writestr("pipeline.json", json.dumps([{"class": "nirs4all.SNV"},
-                                                 {"model": "PLS", "params": {"n_components": 7}}]))
-        zf.writestr("artifacts/step_0.joblib", b"FAKE_WEIGHTS")
-    recipe = extract_n4a_recipe(n4a)
-    assert len(recipe["steps"]) == 2
-    assert recipe["stripped_artifacts"] == ["artifacts/step_0.joblib"]
-    pid = n4a_pipeline_identity(n4a)
-    assert len(pid.pipeline_dag_hash) == 64
-    assert pid.nirs4all_identity_hash is not None
+def test_n4a_recipe_strips_weights(archive_graph):
+    recipe = extract_n4a_recipe(archive_graph)
+    assert len(recipe["nodes"]) == 2
+    assert recipe["pipeline"]["edges"][0]["src"] == "a"
+    assert recipe["stripped_artifacts"] == ["model"]
+    assert len(n4a_pipeline_identity(archive_graph).pipeline_dag_hash) == 64
+
+
+def test_inspect_archive_command(archive_graph):
+    from typer.testing import CliRunner
+
+    from nirs4all_benchmarks.cli import app
+
+    result = CliRunner().invoke(app, ["inspect-n4a", str(archive_graph)])
+    assert result.exit_code == 0, result.exception
+    assert "nodes: 2" in result.output
+    assert n4a_pipeline_identity(archive_graph).pipeline_dag_hash in result.output.replace("\n", "")

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import zipfile
 from pathlib import Path
 
 import pytest
@@ -90,13 +89,8 @@ pipeline:
         assert res.kind == "pipeline" and res.pipeline_dag_hash
 
 
-def test_upload_n4a_strips_weights(tmp_path: Path):
-    n4a = tmp_path / "model.n4a"
-    with zipfile.ZipFile(n4a, "w") as zf:
-        zf.writestr("manifest.json", json.dumps({"bundle_format_version": "1.0"}))
-        zf.writestr("pipeline.json", json.dumps([{"class": "nirs4all.transform.SNV"},
-                                                 {"model": "PLS", "params": {"n_components": 11}}]))
-        zf.writestr("artifacts/step_0.joblib", b"WEIGHTS")
+def test_upload_n4a_strips_weights(tmp_path: Path, archive_graph):
+    n4a = archive_graph
     with ArenaStore(tmp_path / "a") as store:
         res = upload(store, str(n4a), collection_id="up", target_datasets=["d1"])
         assert res.kind == "pipeline"

@@ -282,10 +282,10 @@ def test_node_child_refuses_a_refit_call(tmp_path: Path) -> None:
     entrypoint.write_text(
         """
 const module = { ccall(_symbol) { return 0 } }
-export async function loadMethodsWasm() {
+export async function load_methods_wasm() {
   return { async loadModule() {}, getModule() { return module } }
 }
-export async function replayMethodsArchiveV2(_archive, dataset) {
+export async function replay_methods_archive_v2(_archive, dataset) {
   for (const symbol of [
     'n4m_serialization_inspect', 'n4m_model_import_from_buffer', 'n4m_model_predict_alloc',
     'n4m_model_destroy', 'n4m_array_free', 'n4m_context_create', 'n4m_context_destroy',
@@ -293,8 +293,8 @@ export async function replayMethodsArchiveV2(_archive, dataset) {
   module.ccall('n4m_model_refit')
   return {
     schema: 'nirs4all.core.archive-v2-replay.v1', engine: 'nirs4all-methods-wasm', fallback: false,
-    archiveSha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-    sampleIds: dataset.sampleIds, targetNames: ['protein', 'moisture'],
+    archive_sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    sample_ids: dataset.sample_ids, target_names: ['protein', 'moisture'],
     rows: 2, cols: 2, data: [1, 2, 3, 4],
   }
 }

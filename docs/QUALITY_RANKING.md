@@ -4,7 +4,7 @@
 Python and calls `n4m.ranking.rank` in the optional full `nirs4all-methods` runtime. Install the
 `ranking` extra with a runtime that exports `n4m.ranking/1`. An absent or older
 runtime returns `state: unavailable`, never a Python or browser approximation.
-The `ranking` extra selects the Methods 1.5 series (`nirs4all-methods>=1.5.0,<1.6`),
+The `ranking` extra selects the Methods 1.11 series (`nirs4all-methods>=1.11,<1.12`),
 including `n4m.ranking/1` with corrected incomplete-design `average_rank` semantics
 and C ABI 2.24. The dependency version alone does not establish runtime capability:
 an unavailable module or native runtime still produces

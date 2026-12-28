@@ -229,7 +229,7 @@ def upload(
         if zipfile.is_zipfile(path):
             recipe = extract_n4a_recipe(path)
             return register_pipeline(
-                store, recipe["steps"] or {"nodes": recipe["nodes"]},
+                store, recipe["pipeline"],
                 collection_id=collection_id, target_datasets=target_datasets,
                 source=f".n4a:{path.name}", human_label=path.stem,
                 stripped_artifacts=len(recipe["stripped_artifacts"]),

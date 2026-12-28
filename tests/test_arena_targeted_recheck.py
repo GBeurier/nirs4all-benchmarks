@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 
 import pytest
 
@@ -46,20 +45,15 @@ def test_cv_fold_series_cannot_be_filled_by_aggregate_or_other_metric(empty_stor
     assert Queries(empty_store).leaderboard()["rows"] == []
 
 
-def test_workspace_score_only_cv_fold_shape_is_counted(tmp_path):
-    workspace = _make_workspace(tmp_path)
-    # Removing this generated fixture's arrays makes score observations the sole
-    # fold evidence, matching the producer shape that bypassed the earlier gate.
-    (workspace / "arrays" / "corn.parquet").unlink()
-    with sqlite3.connect(workspace / "store.sqlite") as connection:
-        connection.execute("ALTER TABLE pipelines ADD COLUMN expected_fold_count INTEGER")
-        connection.execute("ALTER TABLE pipelines ADD COLUMN status TEXT")
-        connection.execute("ALTER TABLE pipelines ADD COLUMN terminal_status TEXT")
-        connection.execute("UPDATE pipelines SET expected_fold_count=5, status='ok', terminal_status='completed'")
+def test_workspace_score_only_cv_fold_shape_is_counted(tmp_path, workspace_runs):
+    workspace = _make_workspace(workspace_runs, tmp_path)
+    run, = workspace_runs[workspace]
+    for row in run["predictions"]:
+        row.update(arrays_present=False, sample_indices=None, y_true=None, y_pred=None)
+    run.update(expected_fold_count=5, status="ok", terminal_status="completed")
     with pytest.raises(WorkspaceAdapterError,match="incomplete_metric_fold_coverage"):
         workspace_to_exports(workspace)
-    with sqlite3.connect(workspace / "store.sqlite") as connection:
-        connection.execute("UPDATE pipelines SET expected_fold_count=3")
+    run["expected_fold_count"] = 3
     export = workspace_to_exports(workspace)[0]
     result = validate_metadata(export)
     assert result.status == "metadata_valid" and result.fold_coverage == "reported"

@@ -5,11 +5,6 @@ No producer import, scientific execution, user store or static site is needed.
 
 from __future__ import annotations
 
-import json
-import sqlite3
-
-import pyarrow as pa
-import pyarrow.parquet as pq
 import pytest
 
 from conftest import declare_synthetic_safety
@@ -24,29 +19,21 @@ PSEUDO = ["final", "final_agg", "avg", "w_avg", "ensemble", "all", "macro",
           "fold_avg", "fold_w_avg", "_agg", "custom_agg", "", " ", "avg ", " w_avg", " x_agg\t"]
 
 
-def workspace(root, ids, *, expected=5, term="completed", status=None, extra=(), fold_type="TEXT"):
-    """Use the reviewer's T1 SQLite shape, including score-only predictions."""
+def workspace(workspace_runs, root, ids, *, expected=5, term="completed", status=None, extra=()):
     root.mkdir()
-    (root / "arrays").mkdir()
-    with sqlite3.connect(root / "store.sqlite") as c:
-        assert fold_type in {"TEXT", ""}
-        c.executescript(f"""
-            CREATE TABLE pipelines(pipeline_id TEXT, name TEXT, expanded_config TEXT, dataset_name TEXT,
-              dataset_hash TEXT, metric TEXT, task_hash TEXT, dataset_variant_hash TEXT, status TEXT,
-              terminal_status TEXT, expected_fold_count INT);
-            CREATE TABLE predictions(prediction_id TEXT, pipeline_id TEXT, dataset_name TEXT, model_name TEXT,
-              fold_id {fold_type}, partition TEXT, val_score REAL, metric TEXT, task_type TEXT, n_samples INT,
-              n_features INT, scores TEXT);
-        """)
-        steps = json.dumps([{"model": {"class": "sklearn.cross_decomposition.PLSRegression"},
-                             "params": {"n_components": 3}}])
-        c.execute("INSERT INTO pipelines VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                  ("p1", "PLS", steps, "corn", "a" * 64, "rmse", "2" * 64, "3" * 64,
-                   ("completed" if term == "completed" and status is None else status), term, expected))
-        for i, (fold, partition) in enumerate([(f, "validation") for f in ids] + list(extra)):
-            c.execute("INSERT INTO predictions VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                      (f"r{i}", "p1", "corn", "PLS", fold, partition, 0.7, "rmse", "regression",
-                       30, 700, json.dumps({"rmse": 0.7})))
+    workspace_runs[root] = [{
+        "pipeline_id": "p1", "name": "PLS", "dataset_name": "corn", "dataset_hash": "a" * 64,
+        "source_sha256": "b" * 64, "task_hash": "2" * 64, "dataset_variant_hash": "3" * 64,
+        "status": "completed" if term == "completed" and status is None else status,
+        "terminal_status": term, "expected_fold_count": expected,
+        "steps": [{"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 3}}}],
+        "predictions": [
+            {"model_id": "pls", "model_name": "PLS", "fold_id": fold, "partition": partition,
+             "metric": "rmse", "task_type": "regression", "n_samples": 30, "n_features": 700,
+             "scores": {partition: {"rmse": 0.7}}, "arrays_present": False}
+            for fold, partition in [(f, "validation") for f in ids] + list(extra)
+        ],
+    }]
     return root
 
 
@@ -65,8 +52,8 @@ def workspace(root, ids, *, expected=5, term="completed", status=None, extra=(),
                  (), "committed", True, id="D1-arbitrary-genuine-ids"),
     pytest.param(REAL + PSEUDO, 5, "completed", None, (), "committed", True, id="D1-all-owner-sentinels"),
 ])
-def test_t1_workspace_production_path(tmp_path, ids, expected, term, status, extra, verdict, ranked):
-    root = workspace(tmp_path / "workspace", ids, expected=expected, term=term, status=status, extra=extra)
+def test_t1_workspace_production_path(tmp_path, workspace_runs, ids, expected, term, status, extra, verdict, ranked):
+    root = workspace(workspace_runs, tmp_path / "workspace", ids, expected=expected, term=term, status=status, extra=extra)
     if verdict == "rejected":
         with pytest.raises(ValueError,match="incomplete_metric_fold_coverage"):
             workspace_to_exports(root)
@@ -179,13 +166,11 @@ def test_non_cv_rows_and_sentinels_do_not_create_metric_series(scope):
     assert validate_metadata(source).issues[0]["code"] == "incomplete_metric_fold_coverage"
 
 
-def test_workspace_aggregate_arrays_are_not_emitted_as_cv_residuals(tmp_path):
+def test_workspace_aggregate_arrays_are_not_emitted_as_cv_residuals(tmp_path, workspace_runs):
     ids = ["fold0", "split/A", "east", "trial-4", "FINAL", *PSEUDO]
-    root = workspace(tmp_path / "workspace", ids)
-    pq.write_table(pa.Table.from_pylist([
-        {"prediction_id": f"r{i}", "sample_indices": [i], "y_true": [1.0], "y_pred": [1.5]}
-        for i in range(len(ids))
-    ]), root / "arrays" / "corn.parquet")
+    root = workspace(workspace_runs, tmp_path / "workspace", ids)
+    for i, row in enumerate(workspace_runs[root][0]["predictions"]):
+        row.update(arrays_present=True, sample_indices=[i], y_true=[1.0], y_pred=[1.5])
     export, = workspace_to_exports(root)
     residuals = export.residuals.inline
     assert residuals is not None
@@ -198,8 +183,8 @@ def test_workspace_aggregate_arrays_are_not_emitted_as_cv_residuals(tmp_path):
 
 @pytest.mark.parametrize("pseudo", ["", " ", "avg ", " w_avg", " final ", " final_agg ", "\tx_agg "])
 @pytest.mark.parametrize("count", [4, 5])
-def test_whitespace_pseudo_ids_cannot_pad_or_invalidate_workspace_coverage(tmp_path, pseudo, count):
-    root = workspace(tmp_path / "workspace", [*REAL[:count], pseudo])
+def test_whitespace_pseudo_ids_cannot_pad_or_invalidate_workspace_coverage(tmp_path, workspace_runs, pseudo, count):
+    root = workspace(workspace_runs, tmp_path / "workspace", [*REAL[:count], pseudo])
     if count == 4:
         with pytest.raises(ValueError,match="incomplete_metric_fold_coverage"):
             workspace_to_exports(root)
@@ -218,13 +203,10 @@ def test_whitespace_pseudo_ids_cannot_pad_or_invalidate_workspace_coverage(tmp_p
     (["ensemble", "all", "macro", "fold_avg", "fold_w_avg", "x_agg", "", " "], "view"),
 ])
 @pytest.mark.parametrize("partition", ["validation", "test"])
-def test_pseudo_scores_remain_queryable_without_contaminating_cv_mean(tmp_path, pseudo_ids, scope, partition):
-    root = workspace(tmp_path / "workspace", REAL, extra=[(p, partition) for p in pseudo_ids])
-    with sqlite3.connect(root / "store.sqlite") as c:
-        c.execute("UPDATE predictions SET scores=?, val_score=1.0 WHERE prediction_id IN ('r0','r1','r2','r3','r4')",
-                  (json.dumps({"rmse": 1.0}),))
-        c.execute("UPDATE predictions SET scores=?, val_score=0.1 WHERE prediction_id NOT IN ('r0','r1','r2','r3','r4')",
-                  (json.dumps({"rmse": 0.1}),))
+def test_pseudo_scores_remain_queryable_without_contaminating_cv_mean(tmp_path, workspace_runs, pseudo_ids, scope, partition):
+    root = workspace(workspace_runs, tmp_path / "workspace", REAL, extra=[(p, partition) for p in pseudo_ids])
+    for i, row in enumerate(workspace_runs[root][0]["predictions"]):
+        row["scores"][row["partition"]]["rmse"] = 1.0 if i < 5 else 0.1
     export, = workspace_to_exports(root)
     assert all(o.scope == scope and o.fold_id is None for o in export.scores.observations[5:])
     assert all(o.partition == partition for o in export.scores.observations[5:])
@@ -240,12 +222,9 @@ def test_pseudo_scores_remain_queryable_without_contaminating_cv_mean(tmp_path, 
         assert all(o["metric_value"] == 0.1 for o in retained)
 
 
-@pytest.mark.parametrize("fold_type", ["", "TEXT"])
-def test_integer_workspace_fold_ids_with_or_without_type_affinity(tmp_path, fold_type):
-    root = workspace(tmp_path / "workspace", list(range(5)), fold_type=fold_type)
-    with sqlite3.connect(root / "store.sqlite") as c:
-        actual_type, = c.execute("SELECT typeof(fold_id) FROM predictions LIMIT 1").fetchone()
-        assert actual_type == ("text" if fold_type else "integer")
+@pytest.mark.parametrize("ids", [list(range(5)), REAL])
+def test_workspace_fold_ids_as_numbers_or_text(tmp_path, workspace_runs, ids):
+    root = workspace(workspace_runs, tmp_path / "workspace", ids)
     export, = workspace_to_exports(root)
     assert {o.fold_id for o in export.scores.observations} == set(REAL)
     assert not is_pseudo_fold(0)

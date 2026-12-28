@@ -419,14 +419,33 @@ identity, execution, safety, completeness or evaluation correctness.
 ## Sole v2 adapter amendments (4 November 2026)
 
 This section supersedes the v1/default/hash compatibility descriptions above.
-The original reference is retained intact. See the [current v2 ingestion rules](INGESTION.md#sole-v2-offline-contract-4-november-2026)
+See the [current v2 ingestion rules](INGESTION.md#sole-v2-offline-contract-4-november-2026)
 for exact fields, identity basis, ranking lenses, frozen-history mapping and checks.
 Adapters produce only explicit wire version 2. No legacy version is upgraded.
 
+Install the `nirs4all` extra. `WorkspaceAdapter.iter_exports()` opens a verified
+workspace with `nirs4all.open_workspace`. The SDK checks the revision across
+reads. Arena reads each finished experiment, its prediction rows and the
+training view of its model archive. A failed run without identity, a missing
+archive or multiple distinct data content fingerprints prevent ingestion.
+
+Each resolved variant, model and branch gets its own export. The adapter
+keeps scores in their original partitions and uses the SDK's sample indices
+for positional residuals. It leaves out-of-fold safety unreported. The adapter
+checks every run before yielding the first export.
+
+```bash
+n4a-benchmarks ingest-workspace /chosen/source-workspace --store /chosen/private/arena
+```
+
+`extract_n4a_recipe(path)` opens the file with Core and reads the embedded
+`dagml.graph_spec` named by the recipe artifact. Its `pipeline` contains
+the nodes, edges and ports used by both inspection and upload. The result
+lists the IDs of all excluded artifacts under `stripped_artifacts`.
+No fitted operator is deserialized or executed.
+
 Workspace adaptation is metadata-only and preflights the complete input before
-its first yield. It mirrors all eight generation keywords from owner
-`nirs4all/pipeline/config/_generator/keywords.py` at `3a2013b9`; even one unresolved
-keyword refuses `workspace_unresolved_generator`. Different owner names resolving
+its first yield. An unresolved generation keyword refuses `workspace_unresolved_generator`. Different owner names resolving
 to one run condition refuse `workspace_identity_collision`, both during adapter
 preflight and under the store write transaction across separate ingests. Distinct
 resolved pipelines or datasets are not rejected merely for sharing a template.
@@ -445,21 +464,13 @@ expected fold counts must agree; absent expectations in actual owner stores stay
 unreported. Known directions use the registry; qualified unknown metrics such as
 `r2:y` have no guessed direction.
 
-Read-only owner references are `data/reduction.py:is_real_cv_fold` and
-`prediction_scope_from_legacy`, `pipeline/storage/target_domain_summary.py`,
-`pipeline/storage/store_schema.py`, `workspace_store.py:save_prediction`, and
-`controllers/models/base_model.py:_assemble_prediction_result` /
-`_add_all_predictions`. The latter persists each partition separately. These are
-source references, not evidence that a producer engine was executed in this batch.
-
 Task type must be present. Binary/multiclass owner aliases normalize explicitly;
 bare `classification` refuses `workspace_classification_task_unsupported`. The
 owner feature hash remains an owner declaration. Arena-derived task/variant
 identities have machine-readable inputs in a separate Arena namespace and bind
 actual ordered target context; no arrays means an opaque unranked record. A
 missing identity on a failed run may require explicit refusal rather than a
-fabricated dataset/task. Workspace bytes are read into a private SQLite snapshot;
-nonempty WAL sources, mismatched residual context or unsupported shapes refuse.
+fabricated dataset/task. Workspace revision checks belong to the SDK.
 
 DAG reports from multiple variants refuse `dagml_variant_context_unsupported`
 before flattening or intake. Native v2 owner metadata/identity basis is required;
@@ -524,8 +535,4 @@ See [QUALITY_RANKING.md](QUALITY_RANKING.md) for the scope table.
 It is identity and mapping evidence only, not an executed scientific run. Its single-candidate result shows
 plumbing, not a qualified ranking.
 
-**Dependency range.** The optional `dagml` extra declares `dag-ml>=0.5,<0.6`. This is the selected minor: the
-dag-ml 0.5 cohort chosen for the Methods 1.5 release wave, not the first release that introduced these APIs.
-The three names were also observed statically in installed `dag_ml` 0.3.23 stubs, but older versions carry no
-compatibility obligation or schema qualification. Whether an installed version accepts a given outcome remains
-decided by the owner call at runtime. The range follows the ecosystem's minor-level constraint contract.
+**Dependency range.** The optional `dagml` extra declares `dag-ml>=0.13,<0.14`. The owner validates each outcome.
