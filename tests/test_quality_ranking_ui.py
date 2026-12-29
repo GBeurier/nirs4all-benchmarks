@@ -18,8 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from nirs4all_benchmarks.ranking import quality_ranking
-from nirs4all_benchmarks.site_build import build_site
+from nirs4all_benchmarks.ranking import quality_ranking, quality_relative_gain
 from nirs4all_benchmarks.store import ArenaStore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -108,6 +107,7 @@ def _chrome(tmp_path: Path, site: Path, script: str, screenshot: str | None = No
     thread.start()
     try:
         args = [chrome, "--headless", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-proxy-server",
+                "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
                 f"--user-data-dir={tmp_path / 'browser-profile'}", "--virtual-time-budget=18000", "--dump-dom"]
         if screenshot:
             args += [f"--screenshot={screenshot}", "--window-size=1440,1200"]
@@ -117,6 +117,44 @@ def _chrome(tmp_path: Path, site: Path, script: str, screenshot: str | None = No
         thread.join()
         server.server_close()
         page.write_text(source)
+
+
+def _browser_fixture(
+    tmp_path: Path,
+    *,
+    dataset_ids: tuple[str, ...],
+    metric: str,
+    rankings: list[dict],
+    gains: list[dict] | None = None,
+    analyses: list[dict] | None = None,
+) -> Path:
+    """Stage synthetic API responses for the loopback browser harness."""
+    site = tmp_path / "browser-fixture"
+    site.mkdir()
+    for name in ("index.html", "app.js", "styles.css"):
+        shutil.copyfile(WEB / name, site / name)
+    for name in ("lib", "views", "vendor", "brand", "generated"):
+        shutil.copytree(WEB / name, site / name)
+    (site / "config.js").write_text("window.ARENA_STATIC = true;\n", encoding="utf-8")
+    (site / "data").mkdir()
+    bundle = {
+        "meta": {"version": "test"},
+        "overview": {"metrics": [metric]},
+        "datasets": [{"dataset_fingerprint": dataset_id, "name": dataset_id} for dataset_id in dataset_ids],
+        "collections": [],
+        "operators": [],
+        "parameters": [],
+        "strings": [],
+        "tables": {
+            name: {"n": 0, "columns": {}}
+            for name in ("metrics", "facets", "pipeline_nodes", "pipelines")
+        },
+        "quality_rankings": rankings,
+        "quality_relative_gains": gains or [],
+        "component_analyses": analyses or [],
+    }
+    (site / "data/bundle.json").write_text(json.dumps(bundle), encoding="utf-8")
+    return site
 
 
 def _native_site(tmp_path: Path, disconnected: bool = False, gain: bool = False) -> Path:
@@ -139,15 +177,21 @@ def _native_site(tmp_path: Path, disconnected: bool = False, gain: bool = False)
         assert result["coverage"]["complete_blocks"] == 0
         if not disconnected:
             assert [c["rank"] for c in result["candidates"]] == [1, 2, 3]
-    site = tmp_path / "site"
-    build_site(tmp_path / "store", site, domain=None, ranking_requests=[
-        {"method": "bradley_terry"}, {"method": "trueskill"},
-        {"method": "trueskill", "dimension": "parameter", "operator": "models.PLS", "parameter": "alpha"},
-    ], relative_gain_requests=[
-        {"baseline_id": "B", "candidate_id": "A"},
-        {"baseline_id": "B", "candidate_id": "A", "effect_variances": {"D1": 0.01, "D3": 0.04}},
-    ] if gain else [])
-    return site
+        rankings = [
+            quality_ranking(store, {"method": "bradley_terry"}),
+            result,
+            quality_ranking(
+                store, {"method": "trueskill", "dimension": "parameter", "operator": "models.PLS", "parameter": "alpha"}
+            ),
+        ]
+        gains = []
+        if gain:
+            request = {"baseline_id": "B", "candidate_id": "A", "method": "relative_gain"}
+            gains = [
+                quality_relative_gain(store, request),
+                quality_relative_gain(store, {**request, "effect_variances": {"D1": 0.01, "D3": 0.04}}),
+            ]
+    return _browser_fixture(tmp_path, dataset_ids=("D1", "D2", "D3"), metric="rmse", rankings=rankings, gains=gains)
 
 
 def _result(dom: str) -> dict:

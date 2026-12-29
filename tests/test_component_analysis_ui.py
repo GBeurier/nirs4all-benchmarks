@@ -7,17 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from nirs4all_benchmarks.site_build import build_site
+from nirs4all_benchmarks.ranking import component_analysis, quality_ranking
 from nirs4all_benchmarks.store import ArenaStore
 from test_component_analysis import populate_native, request
-from test_quality_ranking_ui import WEB, _chrome, _result
+from test_quality_ranking_ui import WEB, _browser_fixture, _chrome, _result
 
 
 def test_native_component_views_snapshot_selection_and_route_cleanup(tmp_path: Path):
     if not os.environ.get("N4M_LIB_PATH") or not (WEB / "generated/quality-ranking.js").exists():
         pytest.skip("built browser island and native component runtime required")
-    with ArenaStore(tmp_path / "store") as store:
-        populate_native(store)
     fanova = request(
         method="fanova",
         factors=[{"name": "model", "dimension": "model", "levels": ["models.A@1", "models.B@1"]}],
@@ -25,12 +23,12 @@ def test_native_component_views_snapshot_selection_and_route_cleanup(tmp_path: P
         validation_datasets=["D3"],
         options={"seed": 9, "n_trees": 16},
     )
-    build_site(
-        tmp_path / "store",
-        tmp_path / "site",
-        domain=None,
-        ranking_requests=[{"metric": "nrmse"}],
-        component_analysis_requests=[request(), fanova],
+    with ArenaStore(tmp_path / "store") as store:
+        populate_native(store)
+        rankings = [quality_ranking(store, {"metric": "nrmse"})]
+        analyses = [component_analysis(store, configuration) for configuration in (request(), fanova)]
+    site = _browser_fixture(
+        tmp_path, dataset_ids=("D0", "D1", "D2", "D3"), metric="nrmse", rankings=rankings, analyses=analyses,
     )
     browser = r"""
 localStorage.setItem("arena.state.v2",JSON.stringify({metric:"nrmse",scope:"cv",dataset:""}));
@@ -67,7 +65,7 @@ document.addEventListener("DOMContentLoaded",async()=>{
  }catch(error){output({error:String(error),result,body:document.querySelector("#view-root")?.textContent});}
 });
 """
-    result = _result(_chrome(tmp_path, tmp_path / "site", browser))
+    result = _result(_chrome(tmp_path, site, browser))
     assert result["mixedPlots"] == 1
     assert len(result["coefficients"]) == 2
     assert float(result["coefficients"][1][1]) == pytest.approx(0.2, abs=0.02)
