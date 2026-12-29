@@ -112,7 +112,7 @@ class WorkspaceAdapter:
         from nirs4all_benchmarks.ingestion.resolve import resolve_identities
 
         exports = []
-        seen = {}
+        seen: dict[str, str] = {}
         for row in self._runs():
             if _unresolved_generator(row["steps"]):
                 raise WorkspaceAdapterError("workspace_unresolved_generator")
