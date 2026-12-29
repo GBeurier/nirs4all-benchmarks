@@ -24,7 +24,8 @@ from nirs4all_benchmarks.ranking import quality_ranking
 from nirs4all_benchmarks.store import ArenaStore
 from test_quality_ranking import Capture
 
-FIXTURE = Path(__file__).parent / "fixtures" / "dagml_outcome_native_role" / "training_outcome.json"
+FIXTURES = Path(__file__).parent / "fixtures" / "dagml_outcome_native_role"
+FIXTURE = FIXTURES / "training_outcome_dag_ml_0_13.json"
 IDENTITY_REFUSALS = {
     "missing_comparison_identity",
     "missing_actual_cv_identity",
@@ -183,6 +184,8 @@ def test_owner_outcome_binds_fold_set_and_maps_scores_and_identity_only(tmp_path
 
 def test_owner_validation_refuses_mutated_outcome_and_relation_conflict(tmp_path):
     _owner_dag_ml()
+    with pytest.raises(ValueError, match="dagml_training_outcome_invalid"):
+        bundle_to_export(training_outcome=FIXTURES / "training_outcome.json", **_declarations())
     text = FIXTURE.read_text(encoding="utf-8")
     mutated = text.replace('"outer"', '"outer-mutated"', 1)
     assert mutated != text

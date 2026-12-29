@@ -21,3 +21,16 @@ Do not edit, regenerate or rebless this file. Tests may mutate a temporary copy
 only to check that owner validation refuses it. Dataset, task and variant
 identities, execution status, attestations and score context used with it are
 explicit test declarations.
+
+## DAG-ML 0.13 test input
+
+`training_outcome_dag_ml_0_13.json` is an unmodified byte copy of the
+transport fixture at
+`nirs4all-core/bindings/rust/nirs4all/tests/fixtures/native_package_transport_v1/training_outcome.json`
+at Core commit `e7bfb0b809666beb53bc00f4c6f85da7e3937911`. Its SHA-256 is
+`107e216c16d3e0675524079aefdb42ae2dfda56a9a17660bf2a3dd6dbbf05319`.
+It carries the same synthetic role-pipeline score reports and fold membership
+with raw state encoded as a string, as required by the DAG-ML 0.13 validator.
+It is licensed under `CeCILL-2.1 OR AGPL-3.0-or-later` and is used only for
+metadata and score mapping tests. The original fixture remains frozen and
+exercises the owner validator's refusal of the previous encoding.
