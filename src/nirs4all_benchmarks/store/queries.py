@@ -81,7 +81,7 @@ def _model_matrix(rows: list[dict[str, Any]], cells: dict[tuple[str, str], dict[
             "n_pipelines": len(members), "coverage": sum(m["coverage"] for m in members),
             "score_context_status": "single" if single else "mixed", "task_hash": task, "metric_unit": unit,
         })
-    models = sorted({c["model"] for c in out}, key=lambda m: (_model_label(m).lower(), m))
+    models = sorted({model for model, _ in groups}, key=lambda m: (_model_label(m).lower(), m))
     return {"models": [{"model": m, "label": _model_label(m)} for m in models], "cells": out}
 
 
