@@ -1,7 +1,7 @@
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
 import { readFile, readdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 const root = fileURLToPath(new URL("../", import.meta.url));
 await build({
   absWorkingDir: root,
@@ -15,10 +15,15 @@ await build({
 });
 
 // Keep complete distribution notices alongside the generated runtime bundle.
+const licenses = join(root, "node_modules/nirs4all-ui/LICENSES");
+const licenseFiles = (await readdir(licenses, { recursive: true, withFileTypes: true }))
+  .filter(entry => entry.isFile())
+  .map(entry => relative(licenses, join(entry.parentPath, entry.name)).split(sep).join("/"))
+  .sort();
 const noticeFiles = [
   "react/LICENSE", "react-dom/LICENSE", "scheduler/LICENSE",
   "nirs4all-ui/LICENSE", "nirs4all-ui/LICENSING.md", "nirs4all-ui/THIRD_PARTY_NOTICES.md",
-  ...(await readdir(join(root, "node_modules/nirs4all-ui/LICENSES"))).sort().map(name => `nirs4all-ui/LICENSES/${name}`),
+  ...licenseFiles.map(name => `nirs4all-ui/LICENSES/${name}`),
 ];
 const notices = await Promise.all(noticeFiles.map(async name =>
   `===== ${name} =====\n\n${await readFile(join(root, "node_modules", name), "utf8")}`));

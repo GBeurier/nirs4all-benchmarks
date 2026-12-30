@@ -10,7 +10,7 @@
     "test:frontend": "node --test frontend/*.test.mjs"
   },
   "dependencies": {
-    "nirs4all-ui": "git+https://github.com/GBeurier/nirs4all-ui.git#80b515e07f2241db7ba5e9239c32f3bc9e4e8d25",
+    "nirs4all-ui": "^0.4.0",
     "react": "19.2.3",
     "react-dom": "19.2.3"
   },
