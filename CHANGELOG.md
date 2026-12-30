@@ -4,7 +4,7 @@ All notable changes to `nirs4all-benchmarks` (the Arena) are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] — 2026-12-30
 
 ### Changed
 - **Breaking:** the extra `repository` is now `recipes`, for nirs4all-recipes `>=0.3,<0.4`.
