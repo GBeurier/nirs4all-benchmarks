@@ -125,15 +125,15 @@ def _synth_residuals(
     n_test = max(8, n // 4)
     test_idx = rng.choice(n, size=n_test, replace=False)
     test_noise = rng.normal(0.0, rmse * 1.1, size=n_test)
-    for j, i in enumerate(test_idx):
+    for j, sample_idx in enumerate(test_idx):
         rows.append(
             {
-                "sample_id": f"{sample_ids[i]}_test",
+                "sample_id": f"{sample_ids[sample_idx]}_test",
                 "scope": "test",
                 "fold_id": None,
                 "partition": "test",
-                "y_true": float(y_true[i]),
-                "y_pred": float(y_true[i] + test_noise[j]),
+                "y_true": float(y_true[sample_idx]),
+                "y_pred": float(y_true[sample_idx] + test_noise[j]),
                 "residual": float(-test_noise[j]),
                 "weight": 1.0,
             }
